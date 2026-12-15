@@ -24,8 +24,8 @@ pub struct Controller {
     state: State,
     /// What each card's fans were last told, so a curve is not sent again.
     sent: Vec<Option<Order>>,
-    /// The temperature each card's fan speed was last read from the curve at.
-    felt: Vec<Option<f32>>,
+    /// The readings each card's fans were last set by.
+    felt: Vec<Felt>,
     /// Each card's slowest steady speed, the search for one, and how the last
     /// search failed.
     status: FanStatus,
@@ -36,6 +36,14 @@ pub struct Controller {
     /// Exists while a search holds a card's fans, so that a reset after a
     /// crash knows to hand them back even when the fans are set to Auto.
     searching_file: PathBuf,
+}
+
+/// What a card's fans go by. Both lag behind a fall, so fans do not hunt.
+#[derive(Clone, Copy, Default)]
+struct Felt {
+    celsius: Option<f32>,
+    /// How far past very hot the card is.
+    over: Option<f32>,
 }
 
 impl Controller {
@@ -278,16 +286,21 @@ impl Controller {
             return Err("no graphics card here lets its fans be set".into());
         }
         self.sent.resize(gpus.len(), None);
-        self.felt.resize(gpus.len(), None);
+        self.felt.resize(gpus.len(), Felt::default());
         for (index, gpu) in gpus.iter().enumerate() {
             let Some(support) = gpu.fans.filter(|_| !gpu.asleep) else { continue };
             // A search has this card's fans until it is done.
             if self.calibration.as_ref().is_some_and(|search| search.card == gpu.pci) {
                 continue;
             }
-            self.felt[index] = gpu.celsius.map(|celsius| settled(self.felt[index], celsius));
+            let last = self.felt[index];
+            let felt = Felt {
+                celsius: gpu.celsius.map(|celsius| settled(last.celsius, celsius)),
+                over: gpu.over_very_hot().map(|over| settled(last.over, over)),
+            };
+            self.felt[index] = felt;
             let floor = self.status.floors.get(&gpu.pci).copied().unwrap_or(*FLOORS.start());
-            let card = Card { support, celsius: self.felt[index], full_at: gpu.very_hot(), floor };
+            let card = Card { support, celsius: felt.celsius, over: felt.over, floor };
             let order = fans.order(card);
             // A speed is sent every time: a card that slept has forgotten it.
             if matches!(order, Order::Speed(_)) || self.sent[index] != Some(order) {

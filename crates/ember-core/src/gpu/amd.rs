@@ -13,6 +13,7 @@ pub struct Card {
     temperature: Option<PathBuf>,
     hotspot: Option<PathBuf>,
     max_celsius: Option<f32>,
+    max_hotspot: Option<f32>,
     limits: Option<Limits>,
     fans: Option<Fans>,
 }
@@ -31,13 +32,14 @@ impl Card {
         let labelled = |name| sensors.iter().find(|(label, _)| label.as_deref() == Some(name));
         let temperature = labelled("edge").or(sensors.first()).map(|(_, input)| input.clone());
         let hotspot = labelled("junction").map(|(_, input)| input.clone());
-        // The card throttles hard at its critical temperature; well short of
-        // it is as hot as it should run.
-        let critical = temperature.as_ref().and_then(|input| {
+        // The card throttles hard at a sensor's critical temperature; well
+        // short of it is as hot as it should run.
+        let max = |input: &Option<PathBuf>| {
+            let input = input.as_ref()?;
             let file = input.file_name()?.to_str()?.replace("input", "crit");
-            number(&input.with_file_name(file))
-        });
-        let max_celsius = critical.map(|millidegrees| millidegrees / 1000.0 - 10.0);
+            Some(number(&input.with_file_name(file))? / 1000.0 - 10.0)
+        };
+        let (max_celsius, max_hotspot) = (max(&temperature), max(&hotspot));
         let file = |name| watts(&hwmon, name);
         let limits = file("power1_cap_max")
             .zip(file("power1_cap_default"))
@@ -46,7 +48,7 @@ impl Card {
         let fans = Fans::find(&hwmon);
         let device = hwmon.join("device").canonicalize().unwrap_or_default();
         let pci = device.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        Self { hwmon, pci, name, temperature, hotspot, max_celsius, limits, fans }
+        Self { hwmon, pci, name, temperature, hotspot, max_celsius, max_hotspot, limits, fans }
     }
 
     pub fn read(&self) -> Gpu {
@@ -54,6 +56,7 @@ impl Card {
             name: self.name.clone(),
             pci: self.pci.clone(),
             max_celsius: self.max_celsius,
+            max_hotspot: self.max_hotspot,
             limits: self.limits,
             fans: self.fans.as_ref().map(Fans::support),
             ..Gpu::default()
@@ -107,6 +110,7 @@ mod tests {
             ("hwmon4/temp1_crit", "100000"),
             ("hwmon4/temp2_label", "junction"),
             ("hwmon4/temp2_input", "75000"),
+            ("hwmon4/temp2_crit", "110000"),
             ("hwmon4/power1_average", "180000000"),
             ("hwmon4/power1_cap", "272000000"),
             ("hwmon4/power1_cap_default", "272000000"),
@@ -127,6 +131,9 @@ mod tests {
         let gpu = cards[0].read();
         assert_eq!((gpu.celsius, gpu.hotspot), (Some(61.0), Some(75.0)));
         assert_eq!((gpu.max_celsius, gpu.very_hot()), (Some(90.0), 90.0));
+        assert_eq!((gpu.max_hotspot, gpu.over_very_hot()), (Some(100.0), Some(-25.0)));
+        let hot_spot = Gpu { hotspot: Some(103.0), ..gpu };
+        assert_eq!(hot_spot.over_very_hot(), Some(3.0), "the worse sensor decides");
         assert_eq!(gpu.watts, Some(180.0));
         assert_eq!(gpu.megahertz, Some(2310));
         assert_eq!(gpu.fan, Some(Fan::Rpm(1450)));

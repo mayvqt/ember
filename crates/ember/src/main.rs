@@ -162,6 +162,18 @@ impl App {
                 notify(&self.bus, &title, &format!("Your alert is set to {limit} °C."));
             }
         }
+        // A hotspot has its own limit, which no alert setting is about.
+        for gpu in &self.monitor.latest.gpus {
+            let Some((hotspot, max)) = gpu.hotspot.zip(gpu.max_hotspot) else { continue };
+            if self.alerts.check(&format!("{} hotspot", gpu.name), hotspot, max as u8) {
+                let title = format!("{}'s hotspot is at {hotspot:.0} °C", gpu.name);
+                notify(
+                    &self.bus,
+                    &title,
+                    &format!("The card should stay below {max:.0} °C there."),
+                );
+            }
+        }
     }
 
     fn open_window(&mut self) -> Result<(), String> {

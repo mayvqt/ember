@@ -8,11 +8,11 @@ mod tray;
 
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, SystemTime};
 
 use alerts::Alerts;
-use ember_core::config::{Config, Show};
+use ember_core::config::Config;
 use ember_core::gpu::Gpus;
 use ember_core::hwmon::{Reading, Sensors};
 use ember_core::service::claim;
@@ -74,11 +74,10 @@ struct App {
     config: Config,
     monitor: Monitor,
     alerts: Alerts,
-    icons: Vec<Handle<TrayIcon>>,
-    /// What the icons show, to leave them alone while nothing changed.
+    icon: Handle<TrayIcon>,
+    /// What the icon shows, to leave it alone while nothing changed.
     shown: (Config, Latest),
     windows: Vec<Child>,
-    sender: Sender<Action>,
     receiver: Receiver<Action>,
 }
 
@@ -93,23 +92,27 @@ impl App {
             notify(&bus, "No GPU readings", &e);
             Gpus::default()
         });
-        let (sender, receiver) = channel();
-        let mut app = Self {
+        let (actions, receiver) = channel();
+        let mut monitor = Monitor::new(gpus);
+        monitor.tick();
+        let shown = (config.clone(), rounded(&monitor.latest));
+        let icon = TrayIcon { config: shown.0.clone(), latest: shown.1.clone(), actions };
+        Ok(Self {
             bus,
             config_changed: modified(&config_path),
             config_path,
             config,
-            monitor: Monitor::new(gpus),
+            monitor,
             alerts: Alerts::default(),
-            icons: Vec::new(),
-            shown: Default::default(),
+            // At login Ember can start before the bar does; wait for it.
+            icon: icon
+                .assume_sni_available(true)
+                .spawn()
+                .map_err(|e| format!("cannot add the tray icon: {e}"))?,
+            shown,
             windows: Vec::new(),
-            sender,
             receiver,
-        };
-        app.tick();
-        app.add_icons()?;
-        Ok(app)
+        })
     }
 
     fn run(mut self) -> Result<(), String> {
@@ -125,8 +128,8 @@ impl App {
                 Err(RecvTimeoutError::Disconnected) => return Err("the tray stopped".into()),
             }
             self.tick();
-            self.reload_config()?;
-            self.refresh_icons();
+            self.reload_config();
+            self.refresh_icon();
         }
     }
 
@@ -176,57 +179,24 @@ impl App {
     }
 
     /// Picks up changes from the menu, the window or an editor alike.
-    fn reload_config(&mut self) -> Result<(), String> {
+    fn reload_config(&mut self) {
         let changed = modified(&self.config_path);
         if changed == self.config_changed {
-            return Ok(());
+            return;
         }
         self.config_changed = changed;
         match Config::load(&self.config_path) {
-            Ok(config) => {
-                let icon_changed = config.icon != self.config.icon;
-                self.config = config;
-                if icon_changed {
-                    self.add_icons()?;
-                }
-            }
+            Ok(config) => self.config = config,
             Err(e) => notify(&self.bus, "Your settings have a mistake", &e),
         }
-        Ok(())
     }
 
-    /// Replaces the icons with the ones the settings ask for.
-    fn add_icons(&mut self) -> Result<(), String> {
-        for icon in self.icons.drain(..) {
-            icon.shutdown().wait();
-        }
-        let shown = match self.config.icon {
-            Show::Both => vec![Show::Cpu, Show::Gpu],
-            one => vec![one],
-        };
-        for show in shown {
-            let icon = TrayIcon {
-                show,
-                config: self.config.clone(),
-                latest: rounded(&self.monitor.latest),
-                actions: self.sender.clone(),
-            };
-            // At login Ember can start before the bar does; wait for it.
-            let icon = icon.assume_sni_available(true).spawn();
-            self.icons.push(icon.map_err(|e| format!("cannot add the tray icon: {e}"))?);
-        }
-        Ok(())
-    }
-
-    fn refresh_icons(&mut self) {
+    fn refresh_icon(&mut self) {
         let now = (self.config.clone(), rounded(&self.monitor.latest));
-        if now == self.shown {
-            return;
+        if now != self.shown {
+            self.icon.update(|icon| (icon.config, icon.latest) = now.clone());
+            self.shown = now;
         }
-        for icon in &self.icons {
-            icon.update(|icon| (icon.config, icon.latest) = now.clone());
-        }
-        self.shown = now;
     }
 }
 

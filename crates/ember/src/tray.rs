@@ -1,15 +1,15 @@
-//! One tray icon with its tooltip and menu. Every action goes to the main loop.
+//! The tray icon with its tooltip and menu. Every action goes to the main loop.
 
 use std::sync::mpsc::Sender;
 
 use ember_core::config::{Config, Show};
 use ember_core::gpu::Gpu;
-use ember_core::palette::{CPU, GPU, HOT, Rgb};
+use ember_core::palette::{CPU, GPU, HOT};
 use ember_core::power::{DEFAULT_TARGET, Preset};
 use ksni::menu::{CheckmarkItem, MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{Category, Icon, ToolTip, Tray};
 
-use crate::icon;
+use crate::icon::{self, Row};
 use crate::monitor::Latest;
 
 /// Offered in the menu; the window's slider has the values between.
@@ -26,25 +26,27 @@ pub enum Action {
 }
 
 pub struct TrayIcon {
-    /// Hottest, CPU or GPU; "both" is two of these.
-    pub show: Show,
     pub config: Config,
     pub latest: Latest,
     pub actions: Sender<Action>,
 }
 
 impl TrayIcon {
-    fn headline(&self) -> (Option<f32>, Rgb) {
-        let cpu = (self.latest.cpu, CPU, self.config.cpu_alert);
-        let gpu = (self.latest.gpu(), GPU, self.config.gpu_alert);
-        let (celsius, colour, alert) = match self.show {
-            Show::Cpu => cpu,
-            Show::Gpu => gpu,
-            Show::Hottest | Show::Both if gpu.0 > cpu.0 => gpu,
-            Show::Hottest | Show::Both => cpu,
+    fn rows(&self) -> Vec<Row> {
+        let cpu = self.latest.cpu;
+        let gpu = self.latest.gpu();
+        let row = |celsius: Option<f32>, colour, alert: u8| {
+            let hot = celsius.is_some_and(|c| c >= f32::from(alert));
+            (celsius, if hot { HOT } else { colour })
         };
-        let hot = celsius.is_some_and(|c| c >= f32::from(alert));
-        (celsius, if hot { HOT } else { colour })
+        let cpu_row = row(cpu, CPU, self.config.cpu_alert);
+        let gpu_row = row(gpu, GPU, self.config.gpu_alert);
+        match self.config.icon {
+            Show::Cpu => vec![cpu_row],
+            Show::Gpu => vec![gpu_row],
+            Show::Both => vec![cpu_row, gpu_row],
+            Show::Hottest => vec![if gpu > cpu { gpu_row } else { cpu_row }],
+        }
     }
 
     fn send(&self, action: Action) {
@@ -90,11 +92,7 @@ impl TrayIcon {
 
 impl Tray for TrayIcon {
     fn id(&self) -> String {
-        match self.show {
-            Show::Gpu => "ember-gpu".into(),
-            Show::Cpu => "ember-cpu".into(),
-            Show::Hottest | Show::Both => "ember".into(),
-        }
+        "ember".into()
     }
 
     fn title(&self) -> String {
@@ -106,8 +104,7 @@ impl Tray for TrayIcon {
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
-        let (celsius, colour) = self.headline();
-        icon::badge(celsius, colour)
+        icon::badge(&self.rows())
     }
 
     fn tool_tip(&self) -> ToolTip {

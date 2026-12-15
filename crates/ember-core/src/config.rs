@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Show {
-    /// One icon with the hotter of the two.
+    /// The hotter of the two.
     #[default]
     Hottest,
     Cpu,
     Gpu,
-    /// An icon each.
+    /// One icon split in two. Some bars drop a second icon from one program.
     Both,
 }
 

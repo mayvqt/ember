@@ -27,10 +27,13 @@ impl View {
             widgets::chart(ui, [(&self.history.gpu, GPU), (&self.history.cpu, CPU)]);
         });
         let command = gpu.and_then(|gpu| widgets::card(ui, |ui| self.gpu_card(ui, &gpu)));
-        if !self.snapshot.cores.is_empty() {
+        // Ryzens report each chiplet instead; a lone one only repeats the CPU.
+        let cores = &self.snapshot.cores;
+        if cores.len() > 1 {
+            let chiplets = cores[0].label.starts_with("Tccd");
             widgets::card(ui, |ui| {
-                ui.label(muted("CPU cores"));
-                widgets::cores(ui, &self.snapshot.cores);
+                ui.label(muted(if chiplets { "CPU chiplets" } else { "CPU cores" }));
+                widgets::cores(ui, cores);
             });
         }
         for (title, readings) in

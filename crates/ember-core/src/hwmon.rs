@@ -150,6 +150,7 @@ fn file_number(input: &Path) -> String {
 fn chip_title(name: &str) -> String {
     match name {
         "acpitz" => "ACPI".into(),
+        "asusec" => "ASUS".into(),
         "gigabyte_wmi" => "Gigabyte".into(),
         _ if name.starts_with("r8169") => "Ethernet".into(),
         _ if name.starts_with("iwlwifi") || name.starts_with("mt79") => "Wi-Fi".into(),

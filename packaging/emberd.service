@@ -6,6 +6,9 @@ Type=dbus
 BusName=io.github.mayvqt.Ember
 ExecStart=/usr/lib/ember/emberd
 ExecStopPost=/usr/lib/ember/emberd --reset
+# A service that hangs is killed, which runs the reset above, then restarted.
+WatchdogSec=15
+Restart=on-failure
 StateDirectory=ember
 NoNewPrivileges=yes
 ProtectHome=yes

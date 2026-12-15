@@ -1,7 +1,7 @@
 pkgname=ember-monitor-git
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='Lightweight CPU, GPU and drive temperatures in the system tray, with GPU power limits'
+pkgdesc='Lightweight CPU, GPU and drive temperatures in the system tray, with GPU power limits and fan control'
 arch=(x86_64)
 url='https://github.com/mayvqt/ember'
 license=(BSD-2-Clause OFL-1.1)

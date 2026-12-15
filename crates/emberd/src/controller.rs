@@ -28,14 +28,16 @@ impl Settings {
 }
 
 pub struct Controller {
-    gpus: Gpus,
+    /// Held only while a limit is in force. NVIDIA's library is most of this
+    /// service's memory, yet a driver nobody holds open can forget the limit.
+    gpus: Option<Gpus>,
     settings: Settings,
     state: PathBuf,
 }
 
 impl Controller {
     pub fn open(state: &Path) -> Result<Self, String> {
-        Ok(Self { gpus: Gpus::find()?, settings: load(state)?, state: state.into() })
+        Ok(Self { gpus: None, settings: load(state)?, state: state.into() })
     }
 
     pub fn settings(&self) -> Settings {
@@ -43,11 +45,11 @@ impl Controller {
     }
 
     /// Reapplies what was chosen before a restart: cards forget their limit.
-    pub fn resume(&self) -> Result<(), String> {
+    pub fn resume(&mut self) -> Result<(), String> {
         if self.settings.changes_limits() { self.apply_preset() } else { Ok(()) }
     }
 
-    pub fn restore_defaults(&self) -> Result<(), String> {
+    pub fn restore_defaults(&mut self) -> Result<(), String> {
         if self.settings.changes_limits() {
             self.for_each_card(|_, limits| Some(limits.default))
         } else {
@@ -76,15 +78,19 @@ impl Controller {
         if result.is_err() {
             self.settings = before;
         }
+        if !self.settings.changes_limits() {
+            self.gpus = None;
+        }
         result
     }
 
-    fn apply_preset(&self) -> Result<(), String> {
-        self.for_each_card(|_, limits| Some(self.settings.preset.watts(limits)))
+    fn apply_preset(&mut self) -> Result<(), String> {
+        let preset = self.settings.preset;
+        self.for_each_card(|_, limits| Some(preset.watts(limits)))
     }
 
     /// One step of automatic mode.
-    pub fn auto_tick(&self) -> Result<(), String> {
+    pub fn auto_tick(&mut self) -> Result<(), String> {
         let Settings { preset, target, .. } = self.settings;
         self.for_each_card(|gpu, limits| match (gpu.celsius, gpu.limit) {
             (Some(celsius), Some(limit)) => Some(auto_step(limits, preset, target, celsius, limit)),
@@ -92,15 +98,20 @@ impl Controller {
         })
     }
 
-    fn for_each_card(&self, limit: impl Fn(&Gpu, Limits) -> Option<f32>) -> Result<(), String> {
-        let gpus = self.gpus.read();
+    fn for_each_card(&mut self, limit: impl Fn(&Gpu, Limits) -> Option<f32>) -> Result<(), String> {
+        let cards = match self.gpus.take() {
+            Some(cards) => cards,
+            None => Gpus::find()?,
+        };
+        let cards = self.gpus.insert(cards);
+        let gpus = cards.read();
         if gpus.iter().all(|gpu| gpu.limits.is_none()) {
             return Err("no graphics card here allows its power limit to be changed".into());
         }
         for (index, gpu) in gpus.iter().enumerate() {
             let Some(wanted) = gpu.limits.and_then(|limits| limit(gpu, limits)) else { continue };
             if gpu.limit.is_none_or(|now| (now - wanted).abs() >= 0.5) {
-                self.gpus.set_limit(index, wanted)?;
+                cards.set_limit(index, wanted)?;
             }
         }
         Ok(())

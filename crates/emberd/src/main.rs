@@ -21,7 +21,9 @@ fn main() -> ExitCode {
     let result = match std::env::args().nth(1).as_deref() {
         None => run(),
         // Run by systemd when the service stops or crashes.
-        Some("--reset") => Controller::open(Path::new(STATE)).and_then(|c| c.restore_defaults()),
+        Some("--reset") => {
+            Controller::open(Path::new(STATE)).and_then(|mut c| c.restore_defaults())
+        }
         Some(other) => Err(format!("unknown argument {other}; usage: emberd [--reset]")),
     };
     match result {
@@ -34,7 +36,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
-    let controller = Controller::open(Path::new(STATE))?;
+    let mut controller = Controller::open(Path::new(STATE))?;
     controller.resume()?;
     let shared: Shared = Arc::new((Mutex::new(controller), Condvar::new()));
     let _connection = bus::serve(shared.clone())?;

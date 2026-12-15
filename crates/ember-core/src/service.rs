@@ -1,6 +1,8 @@
 //! The D-Bus contract with emberd, the root service that sets power limits
 //! and fans.
 
+use std::collections::HashMap;
+
 use crate::fan::{Fans, Mode, Point};
 use crate::power::Control;
 
@@ -35,6 +37,14 @@ trait Service {
     fn fan_fixed(&self) -> zbus::Result<u8>;
     #[zbus(property)]
     fn fan_curve(&self) -> zbus::Result<Vec<Point>>;
+
+    fn set_fan_floor(&self, card: &str, floor: u8) -> zbus::Result<()>;
+    fn calibrate_fans(&self, card: &str) -> zbus::Result<()>;
+
+    /// The fields of `FanStatus`. It changes by itself, so it is asked for
+    /// each time instead of being cached.
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn fan_status(&self) -> zbus::Result<(HashMap<String, u8>, String, String)>;
 }
 
 /// Everything emberd was asked to do.
@@ -42,6 +52,18 @@ trait Service {
 pub struct State {
     pub control: Control,
     pub fans: Fans,
+}
+
+/// What emberd knows about the fans beyond what was chosen. Cards are named
+/// by PCI address.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FanStatus {
+    /// The slowest steady speed of each card that has one.
+    pub floors: HashMap<String, u8>,
+    /// The card whose slowest steady speed is being found; empty when none.
+    pub calibrating: String,
+    /// Why the last search failed; empty when it did not.
+    pub problem: String,
 }
 
 /// A connection to emberd. D-Bus starts the service on first use.
@@ -75,6 +97,21 @@ impl Service {
 
     pub fn set_fans(&self, to: Fans) -> Result<(), String> {
         self.0.set_fans(to.mode as u8, to.fixed, &to.curve).map_err(explain)
+    }
+
+    pub fn fan_status(&self) -> Result<FanStatus, String> {
+        let (floors, calibrating, problem) = self.0.fan_status().map_err(explain)?;
+        Ok(FanStatus { floors, calibrating, problem })
+    }
+
+    pub fn set_fan_floor(&self, card: &str, floor: u8) -> Result<(), String> {
+        self.0.set_fan_floor(card, floor).map_err(explain)
+    }
+
+    /// Starts the search for a card's slowest steady speed, which takes about
+    /// a minute; `fan_status` tells how it went.
+    pub fn calibrate_fans(&self, card: &str) -> Result<(), String> {
+        self.0.calibrate_fans(card).map_err(explain)
     }
 }
 

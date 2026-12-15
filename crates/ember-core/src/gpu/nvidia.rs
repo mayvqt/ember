@@ -65,6 +65,13 @@ impl Cards {
             .map_err(|e| format!("{} refused a {watts:.0} W power limit: {e}", card.name))
     }
 
+    pub fn fan_rpms(&self, index: usize) -> Vec<u32> {
+        let card = &self.cards[index];
+        let device = self.library.as_ref().and_then(|nvml| nvml.device_by_index(card.index).ok());
+        let (Some(device), Some((count, _, _))) = (device, card.fans) else { return Vec::new() };
+        (0..count).filter_map(|fan| device.fan_speed_rpm(fan).ok()).collect()
+    }
+
     pub fn set_fans(&self, index: usize, order: Order) -> Result<(), String> {
         let nvml = self.library.as_ref().ok_or("NVIDIA's driver is not loaded")?;
         let card = &self.cards[index];
@@ -114,6 +121,7 @@ impl Card {
     fn read(&self, nvml: &Nvml) -> Gpu {
         let mut gpu = Gpu {
             name: self.name.clone(),
+            pci: self.pci_device.file_name().unwrap_or_default().to_string_lossy().into_owned(),
             max_celsius: self.max_celsius,
             limits: self.limits,
             fans: self.fans.map(|_| Support::Speed),

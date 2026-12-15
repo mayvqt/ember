@@ -61,7 +61,10 @@ temperature through five points you drag.
   back to the card, and systemd restarts a service that hangs within 15 seconds.
 - NVIDIA cards have a slowest speed, often 30%, and anything lower becomes
   that. On some cards it stops the fans, and speeds just above it make them
-  start and stop; raise the low end of the curve if you hear that.
+  stall and restart. Slowest steady speed is the fix: slower speeds are raised
+  to it, while a curve's zero still stops fans that can stop. Find it for me
+  steps the fans down from 60% for about a minute to see where they stop
+  holding a speed, and will not start on a card at 70 °C or more.
 - RX 7000 and newer Radeons take only a curve, which the card follows itself, by
   its hotspot temperature rather than the cooler one in Ember's gauge. They need
   `amdgpu.ppfeaturemask=0xffffffff` on the kernel command line; without it Ember

@@ -14,6 +14,10 @@ fn state(control: Control, fans: Fans) -> Option<State> {
     Some(State { control, fans })
 }
 
+fn set(control: Control, fans: Fans) -> Option<Command> {
+    state(control, fans).map(Command::Set)
+}
+
 struct Page {
     ctx: egui::Context,
     view: View,
@@ -39,6 +43,7 @@ impl Page {
         };
         let gpu = Gpu {
             name: "NVIDIA GeForce RTX 4070 Ti SUPER".into(),
+            pci: "0000:01:00.0".into(),
             celsius: Some(100.0),
             watts: Some(1000.0),
             megahertz: Some(3135),
@@ -57,6 +62,7 @@ impl Page {
             drives: readings("An NVMe drive with a very long model name indeed", 2),
             board: readings("Gigabyte", 6),
             state: Some(Ok(State { control: CONTROL, fans: Fans::default() })),
+            ..Snapshot::default()
         };
         let mut view = View { snapshot, ..View::default() };
         for i in 0..200 {
@@ -67,14 +73,15 @@ impl Page {
         Self { ctx, view, size: vec2(width, 2000.0) }
     }
 
-    fn draw(&mut self, events: Vec<Event>) -> (Vec<Text>, Option<State>) {
+    fn draw(&mut self, events: Vec<Event>) -> (Vec<Text>, Option<Command>) {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
             ..Default::default()
         };
         let mut command = None;
-        let mut output = self.ctx.run_ui(input, |ui| command = self.view.show(ui).or(command));
+        let mut output =
+            self.ctx.run_ui(input, |ui| command = self.view.show(ui).or(command.take()));
         // Nothing here paints, and egui insists that font textures are used.
         output.textures_delta.clear();
         let mut texts = Vec::new();
@@ -85,7 +92,7 @@ impl Page {
     }
 
     /// Clicks the text exactly as a user would see it.
-    fn click(&mut self, label: &str) -> Option<State> {
+    fn click(&mut self, label: &str) -> Option<Command> {
         let at = self.find(label).center();
         self.drag(at, at)
     }
@@ -97,7 +104,7 @@ impl Page {
         found.unwrap_or_else(|| panic!("{label} is not on the page")).rect
     }
 
-    fn drag(&mut self, from: Pos2, to: Pos2) -> Option<State> {
+    fn drag(&mut self, from: Pos2, to: Pos2) -> Option<Command> {
         let button = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -113,7 +120,9 @@ impl Page {
         // As in the app, what was asked for is shown until the service answers.
         steps.into_iter().fold(None, |last, event| {
             let (_, asked) = self.draw(vec![event]);
-            self.view.wanted = asked.or(self.view.wanted);
+            if let Some(command) = &asked {
+                self.view.expect(command);
+            }
             asked.or(last)
         })
     }
@@ -179,8 +188,8 @@ fn draws_before_the_first_reading() {
 fn power_controls_ask_the_service() {
     let fans = Fans::default();
     let click = |label| Page::on(Tab::Gpu).click(label);
-    assert_eq!(click("Quiet"), state(Control { high: 85, ..CONTROL }, fans));
-    assert_eq!(click("Max temp"), state(Control { auto: false, ..CONTROL }, fans));
+    assert_eq!(click("Quiet"), set(Control { high: 85, ..CONTROL }, fans));
+    assert_eq!(click("Max temp"), set(Control { auto: false, ..CONTROL }, fans));
     assert_eq!(click("Full"), None, "it is already chosen");
 }
 
@@ -192,7 +201,7 @@ fn each_end_of_the_power_range_drags() {
     let (left, right) = (title.left(), 440.0 - title.left());
     // The card takes 50% to 108%; 60% and 100% are chosen.
     let x = |percent: f32| left + 8.0 + (percent - 50.0) / 58.0 * (right - left - 16.0);
-    let power = |low, high| state(Control { low, high, ..CONTROL }, Fans::default());
+    let power = |low, high| set(Control { low, high, ..CONTROL }, Fans::default());
     assert_eq!(page.drag(pos2(x(60.0), y), pos2(left, y)), power(50, 100));
     assert_eq!(page.drag(pos2(x(100.0), y), pos2(right, y)), power(50, 108));
     assert_eq!(page.drag(pos2(x(50.0), y), pos2(right, y)), power(108, 108), "they cannot cross");
@@ -215,8 +224,8 @@ fn warns_about_a_very_hot_max_temp() {
 fn fan_controls_ask_the_service() {
     let fixed = Fans { mode: Mode::Fixed, ..Fans::default() };
     let mut page = Page::on(Tab::Gpu);
-    assert_eq!(page.click("Fixed"), state(CONTROL, fixed));
-    assert_eq!(page.click("Auto"), state(CONTROL, Fans::default()));
+    assert_eq!(page.click("Fixed"), set(CONTROL, fixed));
+    assert_eq!(page.click("Auto"), set(CONTROL, Fans::default()));
     assert_eq!(page.click("Auto"), None, "it is already chosen");
 }
 
@@ -231,10 +240,29 @@ fn curve_points_drag_between_their_neighbours() {
     let x = left + (65.0 - 30.0) / 70.0 * (right - left);
     let top = title.bottom() + 10.0 + 7.0;
     let y = top + 0.35 * (170.0 - 27.0);
-    let asked = page.drag(pos2(x, y), pos2(x, top - 40.0));
-    assert_eq!(asked.map(|s| s.fans.curve[2]), Some((65, 85)), "no faster than the next point");
-    let asked = page.drag(pos2(x, top + 0.15 * 143.0), pos2(left - 40.0, y));
-    assert_eq!(asked.map(|s| s.fans.curve[2].0), Some(51), "a degree past the one before");
+    let mut middle = |from, to| match page.drag(from, to) {
+        Some(Command::Set(state)) => state.fans.curve[2],
+        other => panic!("{other:?} does not move a point"),
+    };
+    assert_eq!(middle(pos2(x, y), pos2(x, top - 40.0)), (65, 85), "no faster than the next point");
+    let moved = middle(pos2(x, top + 0.15 * 143.0), pos2(left - 40.0, y));
+    assert_eq!(moved.0, 51, "a degree past the one before");
+}
+
+#[test]
+fn the_slowest_steady_speed_is_set_or_searched_for() {
+    let fans = Fans { mode: Mode::Fixed, ..Fans::default() };
+    let mut page = Page::on(Tab::Gpu);
+    page.view.snapshot.state = state(CONTROL, fans).map(Ok);
+    assert_eq!(page.click("Find it for me"), Some(Command::Calibrate("0000:01:00.0".into())));
+    let title = page.find("Slowest steady speed");
+    let y = title.bottom() + 10.0 + 11.0;
+    let asked = page.drag(pos2(title.left() + 8.0, y), pos2(440.0, y));
+    assert_eq!(asked, Some(Command::Floor("0000:01:00.0".into(), 60)));
+
+    page.view.snapshot.fan_status.calibrating = "0000:01:00.0".into();
+    page.find("Finding the slowest steady speed. This takes about a minute.");
+    assert!(page.draw(vec![]).0.iter().all(|t| t.text != "Find it for me"));
 }
 
 #[test]

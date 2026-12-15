@@ -1,15 +1,21 @@
 //! Applies the chosen power range, max temp and fan settings to every card
 //! that allows it.
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use ember_core::fan::{Card, Fans, Mode, Order, settled};
+use ember_core::fan::{Card, FLOORS, Fans, Mode, Order, Support, settled};
 use ember_core::gpu::{Gpu, Gpus, can_cool, can_limit};
 use ember_core::power::{Control, Limits};
-use ember_core::service::State;
+use ember_core::service::{FanStatus, State};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use crate::calibration::{Calibration, Step};
+
+/// Fans are not slowed to find their floor on a card hotter than this.
+const TOO_HOT: f32 = 70.0;
 
 pub struct Controller {
     /// Held only while something is in force. NVIDIA's library is most of this
@@ -20,27 +26,53 @@ pub struct Controller {
     sent: Vec<Option<Order>>,
     /// The temperature each card's fan speed was last read from the curve at.
     felt: Vec<Option<f32>>,
+    /// Each card's slowest steady speed, the search for one, and how the last
+    /// search failed.
+    status: FanStatus,
+    calibration: Option<Calibration>,
     power_file: PathBuf,
     fans_file: PathBuf,
+    floors_file: PathBuf,
+    /// Exists while a search holds a card's fans, so that a reset after a
+    /// crash knows to hand them back even when the fans are set to Auto.
+    searching_file: PathBuf,
 }
 
 impl Controller {
     pub fn open(dir: &Path) -> Result<Self, String> {
-        let (power_file, fans_file) = (dir.join("state.toml"), dir.join("fans.toml"));
+        let file = |name: &str| dir.join(name);
         let state = State {
-            control: load(&power_file, Control::check)?,
-            fans: load(&fans_file, Fans::check)?,
+            control: load(&file("state.toml"), Control::check)?,
+            fans: load(&file("fans.toml"), Fans::check)?,
         };
-        Ok(Self { gpus: None, state, sent: Vec::new(), felt: Vec::new(), power_file, fans_file })
+        let floors = load(&file("floors.toml"), |floors: HashMap<String, u8>| {
+            floors.values().try_for_each(|floor| check_floor(*floor)).map(|()| floors)
+        })?;
+        Ok(Self {
+            gpus: None,
+            state,
+            sent: Vec::new(),
+            felt: Vec::new(),
+            status: FanStatus { floors, ..FanStatus::default() },
+            calibration: None,
+            power_file: file("state.toml"),
+            fans_file: file("fans.toml"),
+            floors_file: file("floors.toml"),
+            searching_file: file("searching"),
+        })
     }
 
     pub fn state(&self) -> State {
         self.state
     }
 
+    pub fn fan_status(&self) -> &FanStatus {
+        &self.status
+    }
+
     /// Whether `tick` has work to do every few seconds.
     pub fn is_busy(&self) -> bool {
-        self.state.control.auto || self.state.fans.mode != Mode::Auto
+        self.state.control.auto || self.state.fans.mode != Mode::Auto || self.calibration.is_some()
     }
 
     /// Reapplies what was chosen before a restart: cards forget it.
@@ -56,9 +88,10 @@ impl Controller {
             true => self.limit_each_card(|_, limits| Some(limits.default)),
             false => Ok(()),
         };
+        let searching = self.searching_file.exists();
         let fans = match self.state.fans.mode {
-            Mode::Auto => Ok(()),
-            _ => self.apply_fans(Fans::default()),
+            Mode::Auto if !searching => Ok(()),
+            _ => self.apply_fans(Fans::default()).and_then(|()| self.end_search()),
         };
         power.and(fans)
     }
@@ -88,10 +121,117 @@ impl Controller {
         result
     }
 
-    /// One step of Max temp and of the fans.
+    pub fn set_fan_floor(&mut self, card: &str, floor: u8) -> Result<(), String> {
+        // Only for cards that are here, so the file cannot be filled with junk.
+        let known = self.speed_card(card).map(|_| ());
+        self.release_if_idle();
+        known.and_then(|()| self.store_floor(card, floor))
+    }
+
+    fn store_floor(&mut self, card: &str, floor: u8) -> Result<(), String> {
+        check_floor(floor)?;
+        let mut floors = self.status.floors.clone();
+        floors.insert(card.into(), floor);
+        save(&self.floors_file, &floors)?;
+        self.status.floors = floors;
+        Ok(())
+    }
+
+    /// Starts the search for a card's slowest steady speed; `tick` carries it
+    /// on and `fan_status` tells how it went.
+    pub fn calibrate_fans(&mut self, card: &str) -> Result<(), String> {
+        if self.calibration.is_some() {
+            return Err("a search for the slowest steady speed is already running".into());
+        }
+        let (index, gpu) = self.speed_card(card)?;
+        if gpu.celsius.is_none_or(|celsius| celsius >= TOO_HOT) {
+            self.release_if_idle();
+            return Err(format!("let the card cool below {TOO_HOT:.0} °C first"));
+        }
+        let calibration = Calibration::new(card.into());
+        ember_core::write_atomic(&self.searching_file, "")?;
+        let started = open(&mut self.gpus)
+            .and_then(|cards| cards.set_fans(index, Order::Speed(calibration.speed())));
+        if let Err(e) = started {
+            self.end_search()?;
+            self.release_if_idle();
+            return Err(e);
+        }
+        self.status.calibrating = card.into();
+        self.status.problem.clear();
+        self.calibration = Some(calibration);
+        Ok(())
+    }
+
+    /// The card with this PCI address, if its fans take a speed.
+    fn speed_card(&mut self, card: &str) -> Result<(usize, Gpu), String> {
+        let gpus = open(&mut self.gpus)?.read();
+        let found = gpus.into_iter().enumerate();
+        let mut found =
+            found.filter(|(_, gpu)| gpu.pci == card && gpu.fans == Some(Support::Speed));
+        found.next().ok_or_else(|| "this card's fans cannot be set to a speed".into())
+    }
+
+    /// One step of Max temp, of a search and of the fans.
     pub fn tick(&mut self) -> Result<(), String> {
         let power = if self.state.control.auto { self.tick_power() } else { Ok(()) };
+        if let Err(problem) = self.tick_calibration() {
+            self.status.problem = problem;
+        }
         power.and(self.tick_fans())
+    }
+
+    fn tick_calibration(&mut self) -> Result<(), String> {
+        let Some(mut calibration) = self.calibration.take() else { return Ok(()) };
+        let step = self.search_on(&mut calibration);
+        if let Ok(Step::Hold(_)) = step {
+            self.calibration = Some(calibration);
+            return Ok(());
+        }
+        self.status.calibrating.clear();
+        let handed_back = self.hand_back(&calibration.card).and_then(|()| self.end_search());
+        self.release_if_idle();
+        match step? {
+            Step::Done(Some(floor)) => {
+                handed_back.and_then(|()| self.store_floor(&calibration.card, floor))
+            }
+            _ => Err("the fans did not hold a steady speed at any speed tried".into()),
+        }
+    }
+
+    fn search_on(&mut self, calibration: &mut Calibration) -> Result<Step, String> {
+        let cards = open(&mut self.gpus)?;
+        let gpus = cards.read();
+        let index = gpus.iter().position(|gpu| gpu.pci == calibration.card);
+        let index = index.ok_or("the card is no longer there")?;
+        if gpus[index].celsius.is_none_or(|celsius| celsius >= TOO_HOT) {
+            return Err(format!("the card passed {TOO_HOT:.0} °C; try again when it is cooler"));
+        }
+        let step = calibration.step(&cards.fan_rpms(index));
+        if let Step::Hold(speed) = step {
+            cards.set_fans(index, Order::Speed(speed))?;
+        }
+        Ok(step)
+    }
+
+    /// Gives a card's fans back to it; `tick_fans` then sets what was chosen.
+    fn hand_back(&mut self, card: &str) -> Result<(), String> {
+        let cards = open(&mut self.gpus)?;
+        let gpus = cards.read();
+        let Some(index) = gpus.iter().position(|gpu| gpu.pci == card) else { return Ok(()) };
+        cards.set_fans(index, Order::Auto)?;
+        self.sent.resize(gpus.len(), None);
+        self.sent[index] = None;
+        Ok(())
+    }
+
+    fn end_search(&self) -> Result<(), String> {
+        match std::fs::remove_file(&self.searching_file) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                Err(format!("cannot remove {}: {e}", self.searching_file.display()))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn tick_power(&mut self) -> Result<(), String> {
@@ -141,8 +281,13 @@ impl Controller {
         self.felt.resize(gpus.len(), None);
         for (index, gpu) in gpus.iter().enumerate() {
             let Some(support) = gpu.fans.filter(|_| !gpu.asleep) else { continue };
+            // A search has this card's fans until it is done.
+            if self.calibration.as_ref().is_some_and(|search| search.card == gpu.pci) {
+                continue;
+            }
             self.felt[index] = gpu.celsius.map(|celsius| settled(self.felt[index], celsius));
-            let card = Card { support, celsius: self.felt[index], full_at: gpu.very_hot() };
+            let floor = self.status.floors.get(&gpu.pci).copied().unwrap_or(*FLOORS.start());
+            let card = Card { support, celsius: self.felt[index], full_at: gpu.very_hot(), floor };
             let order = fans.order(card);
             // A speed is sent every time: a card that slept has forgotten it.
             if matches!(order, Order::Speed(_)) || self.sent[index] != Some(order) {
@@ -154,11 +299,23 @@ impl Controller {
     }
 
     fn release_if_idle(&mut self) {
-        if !self.state.control.changes_limits() && self.state.fans.mode == Mode::Auto {
+        let idle = self.state.fans.mode == Mode::Auto && self.calibration.is_none();
+        if !self.state.control.changes_limits() && idle {
             self.gpus = None;
             self.sent.clear();
             self.felt.clear();
         }
+    }
+}
+
+fn check_floor(floor: u8) -> Result<(), String> {
+    match FLOORS.contains(&floor) {
+        true => Ok(()),
+        false => Err(format!(
+            "a slowest steady speed must be between {}% and {}%, not {floor}%",
+            FLOORS.start(),
+            FLOORS.end()
+        )),
     }
 }
 
@@ -172,7 +329,7 @@ fn open(gpus: &mut Option<Gpus>) -> Result<&Gpus, String> {
 
 fn load<T: DeserializeOwned + Default>(
     path: &Path,
-    check: fn(T) -> Result<T, String>,
+    check: impl Fn(T) -> Result<T, String>,
 ) -> Result<T, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => toml::from_str(&text)
@@ -202,6 +359,11 @@ mod tests {
         save(&dir.join("state.toml"), &control).unwrap();
         save(&dir.join("fans.toml"), &fans).unwrap();
         assert_eq!(Controller::open(&dir).unwrap().state(), State { control, fans });
+        let mut controller = Controller::open(&dir).unwrap();
+        controller.store_floor("0000:01:00.0", 50).unwrap();
+        assert!(controller.store_floor("0000:01:00.0", 90).is_err());
+        let reopened = Controller::open(&dir).unwrap();
+        assert_eq!(reopened.fan_status().floors.get("0000:01:00.0"), Some(&50));
         save(&dir.join("fans.toml"), &Fans { fixed: 200, ..fans }).unwrap();
         assert!(Controller::open(&dir).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

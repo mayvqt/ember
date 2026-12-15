@@ -32,6 +32,8 @@ impl std::fmt::Display for Fan {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Gpu {
     pub name: String,
+    /// The card's PCI address, which tells it from another of the same name.
+    pub pci: String,
     /// Powered down by the laptop's hybrid graphics; nothing else is read.
     pub asleep: bool,
     pub celsius: Option<f32>,
@@ -96,6 +98,15 @@ impl Gpus {
             Card::Nvidia(index) => self.nvidia.set_fans(index, order),
             Card::Amd(card) => card.set_fans(order),
             Card::Intel(_) => Err("Intel cards run their own fans".into()),
+        }
+    }
+
+    /// How fast each fan of the card at `index` turns, in RPM.
+    pub fn fan_rpms(&self, index: usize) -> Vec<u32> {
+        match self.card(index) {
+            Card::Nvidia(index) => self.nvidia.fan_rpms(index),
+            Card::Amd(card) => card.fan_rpms(),
+            Card::Intel(_) => Vec::new(),
         }
     }
 

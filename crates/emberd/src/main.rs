@@ -2,6 +2,7 @@
 //! nothing until asked, and leaves what other tools set alone until then.
 
 mod bus;
+mod calibration;
 mod controller;
 mod watchdog;
 

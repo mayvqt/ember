@@ -8,6 +8,7 @@ use crate::power::Limits;
 
 pub struct Card {
     hwmon: PathBuf,
+    pci: String,
     name: String,
     temperature: Option<PathBuf>,
     hotspot: Option<PathBuf>,
@@ -43,12 +44,15 @@ impl Card {
             .and_then(|(max, default)| limits(file("power1_cap_min").unwrap_or(0.0), max, default));
         let name = pci_names::of(&hwmon.join("device")).unwrap_or_else(|| "AMD Radeon".into());
         let fans = Fans::find(&hwmon);
-        Self { hwmon, name, temperature, hotspot, max_celsius, limits, fans }
+        let device = hwmon.join("device").canonicalize().unwrap_or_default();
+        let pci = device.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        Self { hwmon, pci, name, temperature, hotspot, max_celsius, limits, fans }
     }
 
     pub fn read(&self) -> Gpu {
         let mut gpu = Gpu {
             name: self.name.clone(),
+            pci: self.pci.clone(),
             max_celsius: self.max_celsius,
             limits: self.limits,
             fans: self.fans.as_ref().map(Fans::support),
@@ -74,6 +78,10 @@ impl Card {
 
     pub fn set_limit(&self, watts: f32) -> Result<(), String> {
         write_limit(&self.hwmon.join("power1_cap"), &self.name, watts)
+    }
+
+    pub fn fan_rpms(&self) -> Vec<u32> {
+        number(&self.hwmon.join("fan1_input")).map(|rpm| rpm as u32).into_iter().collect()
     }
 
     pub fn set_fans(&self, order: Order) -> Result<(), String> {

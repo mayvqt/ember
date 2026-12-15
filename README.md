@@ -54,7 +54,8 @@ Auto leaves the fans to the card. Fixed holds one speed. Curve sets the speed by
 temperature through five points you drag.
 
 - NVIDIA cards and Radeons up to the RX 6000 series take one speed at a time, so
-  `emberd` follows the curve for them every three seconds. From 90 °C it runs
+  `emberd` follows the curve for them every three seconds, slowing the fans
+  only once the card is 5 °C cooler so that they do not hunt. From 90 °C it runs
   them at full speed whatever you chose. Stopping the service hands the fans
   back to the card, but a service that hangs leaves them at their last speed.
 - NVIDIA cards have a slowest speed, often 30%, and anything lower becomes

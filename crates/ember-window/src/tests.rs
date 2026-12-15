@@ -221,15 +221,15 @@ fn curve_points_drag_between_their_neighbours() {
     let mut page = Page::on(Tab::Gpu);
     page.view.snapshot.state = state(CONTROL, fans).map(Ok);
     let title = page.find("Speed by temperature");
-    // The plot spans 30 to 100 °C; the middle point is at 70 °C and 60%.
+    // The plot spans 30 to 100 °C; the middle point is at 65 °C and 65%.
     let (left, right) = (title.left() + 7.0, 440.0 - title.left() - 34.0);
-    let x = left + (70.0 - 30.0) / 70.0 * (right - left);
+    let x = left + (65.0 - 30.0) / 70.0 * (right - left);
     let top = title.bottom() + 10.0 + 7.0;
-    let y = top + 0.4 * (170.0 - 27.0);
+    let y = top + 0.35 * (170.0 - 27.0);
     let asked = page.drag(pos2(x, y), pos2(x, top - 40.0));
-    assert_eq!(asked.map(|s| s.fans.curve[2]), Some((70, 80)), "no faster than the next point");
-    let asked = page.drag(pos2(x, top + 0.2 * 143.0), pos2(left - 40.0, y));
-    assert_eq!(asked.map(|s| s.fans.curve[2].0), Some(56), "a degree past the one before");
+    assert_eq!(asked.map(|s| s.fans.curve[2]), Some((65, 85)), "no faster than the next point");
+    let asked = page.drag(pos2(x, top + 0.15 * 143.0), pos2(left - 40.0, y));
+    assert_eq!(asked.map(|s| s.fans.curve[2].0), Some(51), "a degree past the one before");
 }
 
 #[test]

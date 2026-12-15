@@ -13,6 +13,16 @@ pub const SPEEDS: RangeInclusive<u8> = 20..=100;
 /// was chosen: a low fixed speed must not cook the card.
 pub const FULL_AT: u8 = 90;
 
+/// How far a card must cool before its fans slow down again. Without the gap
+/// they would start and stop around a step in the curve.
+const COOLED_BY: f32 = 5.0;
+
+/// The temperature to read a curve at, given the one used last time: it
+/// follows a rise at once and a fall only after the gap.
+pub fn settled(last: Option<f32>, celsius: f32) -> f32 {
+    last.map_or(celsius, |last| last.clamp(celsius, celsius + COOLED_BY))
+}
+
 /// A temperature in °C and the speed in percent to run at there.
 pub type Point = (u8, u8);
 /// Newer Radeons take exactly five points, so every curve has five.
@@ -52,7 +62,9 @@ pub struct Fans {
 
 impl Default for Fans {
     fn default() -> Self {
-        let curve = [(40, 30), (55, 40), (70, 60), (80, 80), (90, 100)];
+        // Stopped while cool, then straight to a speed that fans hold steadily:
+        // many stall or hunt below half speed.
+        let curve = [(49, 0), (50, 50), (65, 65), (80, 85), (90, 100)];
         Self { mode: Mode::Auto, fixed: 60, curve }
     }
 }
@@ -162,6 +174,14 @@ mod tests {
     fn follows_the_curve_between_its_points() {
         let speeds = [20.0, 40.0, 45.0, 55.0, 70.0, 85.0, 95.0].map(|c| FANS.speed_at(c));
         assert_eq!(speeds, [0, 0, 15, 30, 50, 85, 100]);
+    }
+
+    #[test]
+    fn fans_slow_only_after_the_card_has_cooled() {
+        let readings = [48.0, 50.0, 49.0, 46.0, 44.0, 52.0];
+        let mut last = None;
+        let used = readings.map(|celsius| *last.insert(settled(last, celsius)));
+        assert_eq!(used, [48.0, 50.0, 50.0, 50.0, 49.0, 52.0]);
     }
 
     #[test]

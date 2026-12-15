@@ -1,0 +1,10 @@
+[Unit]
+Description=Ember temperature monitor in the system tray
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/ember
+
+[Install]
+WantedBy=graphical-session.target

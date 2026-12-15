@@ -1,0 +1,82 @@
+//! Graphics cards: NVIDIA through its management library, AMD through sysfs.
+
+mod amd;
+mod nvidia;
+
+use std::path::Path;
+
+use crate::power::Limits;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fan {
+    Percent(u32),
+    Rpm(u32),
+}
+
+impl std::fmt::Display for Fan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Percent(0) | Self::Rpm(0) => write!(f, "Off"),
+            Self::Percent(n) => write!(f, "{n}%"),
+            Self::Rpm(n) => write!(f, "{n} RPM"),
+        }
+    }
+}
+
+/// One card now. Anything the card does not report is None.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Gpu {
+    pub name: String,
+    /// Powered down by the laptop's hybrid graphics; nothing else is read.
+    pub asleep: bool,
+    pub celsius: Option<f32>,
+    pub watts: Option<f32>,
+    pub megahertz: Option<u32>,
+    pub fan: Option<Fan>,
+    /// The power limit in force, in watts.
+    pub limit: Option<f32>,
+    /// None when the card's power limit cannot be changed.
+    pub limits: Option<Limits>,
+}
+
+#[derive(Default)]
+pub struct Gpus {
+    nvidia: nvidia::Cards,
+    amd: Vec<amd::Card>,
+}
+
+impl Gpus {
+    pub fn find() -> Result<Self, String> {
+        Ok(Self { nvidia: nvidia::Cards::find()?, amd: amd::find(Path::new("/sys/class/hwmon")) })
+    }
+
+    pub fn read(&self) -> Vec<Gpu> {
+        let mut gpus = self.nvidia.read();
+        gpus.extend(self.amd.iter().map(amd::Card::read));
+        gpus
+    }
+
+    /// Sets the limit of the card at `index` in what `read` returns. Needs root.
+    pub fn set_limit(&self, index: usize, watts: f32) -> Result<(), String> {
+        match index.checked_sub(self.nvidia.len()) {
+            None => self.nvidia.set_limit(index, watts),
+            Some(index) => self.amd[index].set_limit(watts),
+        }
+    }
+}
+
+/// The hottest card that reports a temperature, which is the one working.
+pub fn hottest(gpus: &[Gpu]) -> Option<&Gpu> {
+    gpus.iter()
+        .filter(|g| g.celsius.is_some())
+        .max_by(|a, b| a.celsius.partial_cmp(&b.celsius).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// Reading a card that hybrid graphics has powered down would wake it.
+fn is_asleep(pci_device: &Path) -> bool {
+    crate::hwmon::text(&pci_device.join("power/runtime_status")).as_deref() == Some("suspended")
+}
+
+fn limits(min: f32, max: f32, default: f32) -> Option<Limits> {
+    (max > min && default > 0.0).then_some(Limits { min, max, default })
+}

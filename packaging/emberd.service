@@ -1,0 +1,17 @@
+[Unit]
+Description=GPU power limits for Ember
+
+[Service]
+Type=dbus
+BusName=io.github.mayvqt.Ember
+ExecStart=/usr/lib/ember/emberd
+ExecStopPost=/usr/lib/ember/emberd --reset
+StateDirectory=ember
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+# Leaves /sys and /dev alone: the power limits are set through them, so
+# ProtectKernelTunables and PrivateDevices would break this service.
+ProtectSystem=strict

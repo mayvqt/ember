@@ -1,0 +1,13 @@
+[package]
+name = "ember"
+description = "Temperature monitor in the system tray"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ember-core.workspace = true
+ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
+zbus.workspace = true

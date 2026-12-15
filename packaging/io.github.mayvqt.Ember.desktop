@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ember
+GenericName=Temperature Monitor
+Comment=CPU, GPU and drive temperatures, and GPU power limits
+Exec=ember-window
+Icon=io.github.mayvqt.Ember
+Categories=System;Monitor;
+Keywords=temperature;sensors;gpu;power;

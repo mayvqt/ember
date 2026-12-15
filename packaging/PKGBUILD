@@ -1,0 +1,54 @@
+pkgname=ember-monitor-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Lightweight CPU, GPU and drive temperatures in the system tray, with GPU power limits'
+arch=(x86_64)
+url='https://github.com/mayvqt/ember'
+license=(BSD-2-Clause OFL-1.1)
+depends=(dbus gcc-libs glibc libglvnd libxkbcommon polkit wayland)
+optdepends=('nvidia-utils: NVIDIA cards'
+            'hwdata: names of AMD cards')
+makedepends=(cargo git)
+provides=(ember-monitor)
+conflicts=(ember-monitor)
+options=(!debug)
+source=("ember::git+$url.git")
+sha256sums=(SKIP)
+
+pkgver() {
+  cd ember
+  printf '%s.r%s.g%s' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
+    "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd ember
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd ember
+  CARGO_TARGET_DIR=target cargo build --frozen --release
+}
+
+check() {
+  cd ember
+  CARGO_TARGET_DIR=target cargo test --frozen --release
+}
+
+package() {
+  cd ember
+  local id=io.github.mayvqt.Ember
+  install -Dm755 -t "$pkgdir/usr/bin" target/release/{ember,ember-window}
+  install -Dm755 -t "$pkgdir/usr/lib/ember" target/release/emberd
+  cd packaging
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/user" ember.service
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" emberd.service
+  install -Dm644 -t "$pkgdir/usr/share/dbus-1/system-services" "$id.service"
+  install -Dm644 -t "$pkgdir/usr/share/dbus-1/system.d" "$id.conf"
+  install -Dm644 -t "$pkgdir/usr/share/polkit-1/actions" io.github.mayvqt.ember.policy
+  install -Dm644 -t "$pkgdir/usr/share/applications" "$id.desktop"
+  install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" "$id.svg"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" ../LICENSE \
+    ../crates/ember-window/assets/Inter-LICENSE.txt
+}

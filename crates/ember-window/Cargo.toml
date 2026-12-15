@@ -1,0 +1,12 @@
+[package]
+name = "ember-window"
+description = "Ember's window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11"] }
+ember-core.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "ember-core"
+description = "Sensor reading, settings and the service contract shared by Ember's programs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nvml-wrapper = "0.13"
+serde.workspace = true
+toml.workspace = true
+zbus.workspace = true

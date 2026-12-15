@@ -4,7 +4,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use ember_core::fan::{Fans, Mode, Order};
+use ember_core::fan::{Fans, Mode, Order, settled};
 use ember_core::gpu::{Gpu, Gpus, can_cool, can_limit};
 use ember_core::power::{Control, Limits};
 use ember_core::service::State;
@@ -18,6 +18,8 @@ pub struct Controller {
     state: State,
     /// What each card's fans were last told, so a curve is not sent again.
     sent: Vec<Option<Order>>,
+    /// The temperature each card's fan speed was last read from the curve at.
+    felt: Vec<Option<f32>>,
     power_file: PathBuf,
     fans_file: PathBuf,
 }
@@ -29,7 +31,7 @@ impl Controller {
             control: load(&power_file, Control::check)?,
             fans: load(&fans_file, Fans::check)?,
         };
-        Ok(Self { gpus: None, state, sent: Vec::new(), power_file, fans_file })
+        Ok(Self { gpus: None, state, sent: Vec::new(), felt: Vec::new(), power_file, fans_file })
     }
 
     pub fn state(&self) -> State {
@@ -136,9 +138,11 @@ impl Controller {
             return Err("no graphics card here lets its fans be set".into());
         }
         self.sent.resize(gpus.len(), None);
+        self.felt.resize(gpus.len(), None);
         for (index, gpu) in gpus.iter().enumerate() {
             let Some(support) = gpu.fans.filter(|_| !gpu.asleep) else { continue };
-            let order = fans.order(support, gpu.celsius);
+            self.felt[index] = gpu.celsius.map(|celsius| settled(self.felt[index], celsius));
+            let order = fans.order(support, self.felt[index]);
             // A speed is sent every time: a card that slept has forgotten it.
             if matches!(order, Order::Speed(_)) || self.sent[index] != Some(order) {
                 cards.set_fans(index, order)?;
@@ -152,6 +156,7 @@ impl Controller {
         if !self.state.control.changes_limits() && self.state.fans.mode == Mode::Auto {
             self.gpus = None;
             self.sent.clear();
+            self.felt.clear();
         }
     }
 }

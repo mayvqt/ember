@@ -5,10 +5,10 @@ the system tray, a click opens a window with everything else, and you can cap
 your GPU's power to run cooler and quieter. Made for KDE Plasma and MangoWM on
 Arch; any bar with a StatusNotifierItem tray should work.
 
-- CPU, GPU, NVMe, SATA and motherboard temperatures
+- AMD and Intel CPUs; NVIDIA, AMD and Intel GPUs; drives and motherboard
 - GPU power draw, clock and fan speed
 - Notifications when something stays hot
-- GPU power presets, and an automatic mode that holds a temperature you choose
+- A power limit slider, and a max temp that scales power to stay below it
 
 ## Install
 
@@ -25,32 +25,32 @@ If your compositor does not start systemd's `graphical-session.target`, start
 `ember` from its autostart instead, such as `exec_once = ember` in MangoWM.
 
 `sudo pacman -Rns ember-monitor-git` removes it. Stop `emberd.service` first if
-you have a preset active, so your card gets its default limit back.
+you lowered the power, so your card gets its default limit back.
 
 ## GPU power
 
-| Preset | Share of the card's default limit |
-| ------ | --------------------------------- |
-| Full   | 100%                              |
-| Quiet  | 85%                               |
-| Cool   | 70%                               |
+Max power caps the card, up to the most its maker allows. The notch, and Full,
+are the card's default; Quiet is 85% of it and Cool is 70%.
 
-Automatic mode starts from your preset. Above your chosen temperature it lowers
-the limit in 5% steps, to no less than 60%, and raises it again once the card is
-8 °C below.
+Max temp moves the limit for you. Above the temperature you choose it lowers the
+power by 1% to 5% every three seconds, faster the hotter the card is, and raises
+it again once the card is 5 °C below. The slider then has two ends: the most
+power to use, and the least to go down to.
 
 - Each card has its own lowest limit. Many recent Radeons allow only about 10%
-  below default, so Quiet and Cool end up the same there.
+  below default.
 - Many laptop GPUs have a fixed limit. Ember then shows readings only.
-- AMD support follows the kernel's documented interface but has not been tried
-  on a real card yet. Reports are welcome.
+- Intel's integrated graphics share the CPU's temperature and show only a clock.
+  Arc temperatures need a recent kernel.
+- AMD and Intel GPUs follow the kernel's documented interface but have not been
+  tried on real cards yet. Reports are welcome.
 - A GPU that hybrid graphics has powered down is shown as asleep and left
   alone, because reading it would wake it.
 
 Setting a limit needs root, so a small system service, `emberd`, does that part.
 It starts when Ember first asks for it and accepts changes only from whoever is
 logged in at the PC; anyone else needs an administrator's password. Until you
-pick a preset it changes nothing.
+change the power or turn on max temp, it leaves the card alone.
 
 ## Development
 

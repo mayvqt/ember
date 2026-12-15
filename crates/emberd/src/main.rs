@@ -45,8 +45,8 @@ fn run() -> Result<(), String> {
     let mut controller = controller.lock().unwrap_or_else(PoisonError::into_inner);
     let mut last_error = None;
     loop {
-        if controller.settings().auto {
-            let error = controller.auto_tick().err();
+        if controller.control().auto {
+            let error = controller.tick().err();
             // Once per problem, not every few seconds.
             if error != last_error
                 && let Some(e) = &error

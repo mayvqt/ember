@@ -2,9 +2,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, RichText, Stroke,
-};
+use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, RichText};
 use ember_core::palette::{self, Rgb};
 
 pub const SURFACE: Color32 = colour(palette::SURFACE);
@@ -68,26 +66,9 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|style| {
         style.interaction.selectable_labels = false;
-        style.spacing.slider_rail_height = 4.0;
         style.spacing.interact_size.y = 20.0;
         let visuals = &mut style.visuals;
         visuals.panel_fill = SURFACE;
         visuals.override_text_color = Some(TEXT);
-        visuals.selection.bg_fill = EMBER;
-        visuals.slider_trailing_fill = true;
-        visuals.handle_shape = egui::style::HandleShape::Circle;
-        let widgets = &mut visuals.widgets;
-        for (state, knob) in [
-            (&mut widgets.inactive, TEXT),
-            (&mut widgets.hovered, Color32::WHITE),
-            (&mut widgets.active, Color32::WHITE),
-        ] {
-            state.bg_fill = knob;
-            state.bg_stroke = Stroke::NONE;
-            state.fg_stroke = Stroke::NONE;
-            state.corner_radius = CornerRadius::same(2);
-            state.expansion = 0.0;
-        }
-        widgets.inactive.bg_fill = CONTAINER;
     });
 }

@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use ember_core::gpu::{Gpu, Gpus, hottest};
 use ember_core::hwmon::{Reading, Sensors};
-use ember_core::service::{Control, Service};
+use ember_core::power::Control;
+use ember_core::service::Service;
 
 /// Drives are asked rarely so they can sleep; new devices are also picked up
 /// at this pace.
@@ -63,12 +64,9 @@ impl Monitor {
         if slow { self.sensors.drives() } else { Vec::new() }
     }
 
-    pub fn change(
-        &mut self,
-        change: impl FnOnce(&Service) -> Result<(), String>,
-    ) -> Result<(), String> {
-        change(self.service()?)?;
-        self.last_slow = None;
+    pub fn set_control(&mut self, control: Control) -> Result<(), String> {
+        self.service()?.set(control)?;
+        self.latest.control = Some(control);
         Ok(())
     }
 

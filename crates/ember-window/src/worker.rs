@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use ember_core::gpu::{Gpu, Gpus, hottest};
 use ember_core::hwmon::{Reading, Sensors, cpu_name};
-use ember_core::power::Preset;
-use ember_core::service::{Control, Service};
+use ember_core::power::Control;
+use ember_core::service::Service;
 
 const INTERVAL: Duration = Duration::from_secs(1);
 const DRIVES_INTERVAL: Duration = Duration::from_secs(10);
@@ -36,14 +36,8 @@ impl Snapshot {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Command {
-    Preset(Preset),
-    Auto(bool, u8),
-}
-
 pub struct Worker {
-    commands: Sender<Command>,
+    commands: Sender<Control>,
     updates: Receiver<Result<Snapshot, String>>,
 }
 
@@ -59,13 +53,13 @@ impl Worker {
         self.updates.try_recv().ok()
     }
 
-    pub fn send(&self, command: Command) {
+    pub fn send(&self, control: Control) {
         // The worker only stops when the window closes.
-        let _ = self.commands.send(command);
+        let _ = self.commands.send(control);
     }
 }
 
-fn work(inbox: &Receiver<Command>, outbox: &Sender<Result<Snapshot, String>>, ctx: &egui::Context) {
+fn work(inbox: &Receiver<Control>, outbox: &Sender<Result<Snapshot, String>>, ctx: &egui::Context) {
     let sensors = Sensors::find();
     let gpus = Gpus::find().unwrap_or_else(|e| {
         let _ = outbox.send(Err(e));
@@ -96,23 +90,19 @@ fn work(inbox: &Receiver<Command>, outbox: &Sender<Result<Snapshot, String>>, ct
         }
         ctx.request_repaint();
 
-        let mut command = match inbox.recv_timeout(INTERVAL) {
-            Ok(command) => Some(command),
+        let mut wanted = match inbox.recv_timeout(INTERVAL) {
+            Ok(control) => Some(control),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
         // Dragging the slider queues many; only the newest matters.
         while let Ok(newer) = inbox.try_recv() {
-            command = Some(newer);
+            wanted = Some(newer);
         }
-        if let (Some(command), Some(Ok(service))) = (command, &service) {
-            let result = match command {
-                Command::Preset(preset) => service.set_preset(preset),
-                Command::Auto(on, target) => service.set_auto(on, target),
-            };
-            if let Err(e) = result {
-                let _ = outbox.send(Err(e));
-            }
+        if let (Some(control), Some(Ok(service))) = (wanted, &service)
+            && let Err(e) = service.set(control)
+        {
+            let _ = outbox.send(Err(e));
         }
     }
 }

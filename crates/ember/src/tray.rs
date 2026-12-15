@@ -5,7 +5,7 @@ use std::sync::mpsc::Sender;
 use ember_core::config::{Config, Show};
 use ember_core::gpu::Gpu;
 use ember_core::palette::{CPU, GPU, HOT};
-use ember_core::power::{DEFAULT_TARGET, Preset};
+use ember_core::power::Control;
 use ksni::menu::{CheckmarkItem, MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{Category, Icon, ToolTip, Tray};
 
@@ -20,8 +20,7 @@ pub enum Action {
     OpenWindow,
     Show(Show),
     Alerts(bool),
-    Preset(Preset),
-    Auto(bool, u8),
+    Control(Control),
     Quit,
 }
 
@@ -58,33 +57,30 @@ impl TrayIcon {
         if !self.latest.can_limit_gpu() {
             return None;
         }
-        let control = self.latest.control;
-        let target = control.map_or(DEFAULT_TARGET, |c| c.target);
-        let auto = control.is_some_and(|c| c.auto);
+        // Without the service, trying a choice explains what is missing.
+        let control = self.latest.control.unwrap_or_default();
         let presets = radio(
-            Preset::ALL.map(|p| (p.title().to_string(), p)),
-            control.map(|c| c.preset),
-            Action::Preset,
+            Control::PRESETS.map(|(title, high)| (title.to_string(), high)),
+            Some(control.high),
+            move |high| Action::Control(control.with_high(high)),
         );
-        let targets = radio(TARGETS.map(|t| (format!("{t} °C"), t)), Some(target), move |t| {
-            Action::Auto(auto, t)
-        });
+        let targets =
+            radio(TARGETS.map(|t| (format!("{t} °C"), t)), Some(control.target), move |target| {
+                Action::Control(Control { target, auto: true, ..control })
+            });
+        let switched = Control { auto: !control.auto, ..control };
         let submenu = vec![
             presets,
             MenuItem::Separator,
             CheckmarkItem {
-                label: format!("Automatic above {target} °C"),
-                checked: auto,
-                activate: Box::new(move |tray: &mut Self| tray.send(Action::Auto(!auto, target))),
+                label: format!("Stay below {} °C", control.target),
+                checked: control.auto,
+                activate: Box::new(move |tray: &mut Self| tray.send(Action::Control(switched))),
                 ..Default::default()
             }
             .into(),
-            SubMenu {
-                label: "Automatic temperature".into(),
-                submenu: vec![targets],
-                ..Default::default()
-            }
-            .into(),
+            SubMenu { label: "Max temp".into(), submenu: vec![targets], ..Default::default() }
+                .into(),
         ];
         Some(SubMenu { label: "GPU power".into(), submenu, ..Default::default() }.into())
     }

@@ -1,7 +1,10 @@
-//! Graphics cards: NVIDIA through its management library, AMD through sysfs.
+//! Graphics cards: NVIDIA through its management library, AMD and Intel
+//! through sysfs.
 
 mod amd;
+mod intel;
 mod nvidia;
+mod pci_names;
 
 use std::path::Path;
 
@@ -43,24 +46,33 @@ pub struct Gpu {
 pub struct Gpus {
     nvidia: nvidia::Cards,
     amd: Vec<amd::Card>,
+    intel: Vec<intel::Card>,
 }
 
 impl Gpus {
     pub fn find() -> Result<Self, String> {
-        Ok(Self { nvidia: nvidia::Cards::find()?, amd: amd::find(Path::new("/sys/class/hwmon")) })
+        Ok(Self {
+            nvidia: nvidia::Cards::find()?,
+            amd: amd::find(Path::new("/sys/class/hwmon")),
+            intel: intel::find(Path::new("/sys/class/drm")),
+        })
     }
 
     pub fn read(&self) -> Vec<Gpu> {
         let mut gpus = self.nvidia.read();
         gpus.extend(self.amd.iter().map(amd::Card::read));
+        gpus.extend(self.intel.iter().map(intel::Card::read));
         gpus
     }
 
     /// Sets the limit of the card at `index` in what `read` returns. Needs root.
     pub fn set_limit(&self, index: usize, watts: f32) -> Result<(), String> {
-        match index.checked_sub(self.nvidia.len()) {
-            None => self.nvidia.set_limit(index, watts),
-            Some(index) => self.amd[index].set_limit(watts),
+        let Some(index) = index.checked_sub(self.nvidia.len()) else {
+            return self.nvidia.set_limit(index, watts);
+        };
+        match index.checked_sub(self.amd.len()) {
+            None => self.amd[index].set_limit(watts),
+            Some(index) => self.intel[index].set_limit(watts),
         }
     }
 }
@@ -77,6 +89,11 @@ fn is_asleep(pci_device: &Path) -> bool {
     crate::hwmon::text(&pci_device.join("power/runtime_status")).as_deref() == Some("suspended")
 }
 
+/// The lowest limit offered, as a share of the default, for cards that claim
+/// to accept anything. On Intel's, zero would even remove the limit.
+const LOWEST: f32 = 0.40;
+
 fn limits(min: f32, max: f32, default: f32) -> Option<Limits> {
+    let min = min.max(default * LOWEST);
     (max > min && default > 0.0).then_some(Limits { min, max, default })
 }

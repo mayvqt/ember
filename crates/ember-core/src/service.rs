@@ -1,6 +1,6 @@
 //! The D-Bus contract with emberd, the root service that sets power limits.
 
-use crate::power::Preset;
+use crate::power::Control;
 
 pub const NAME: &str = "io.github.mayvqt.Ember";
 pub const PATH: &str = "/io/github/mayvqt/Ember";
@@ -13,22 +13,16 @@ pub const PATH: &str = "/io/github/mayvqt/Ember";
     blocking_name = "ServiceProxy"
 )]
 trait Service {
-    fn set_preset(&self, name: &str) -> zbus::Result<()>;
-    fn set_auto(&self, on: bool, target: u8) -> zbus::Result<()>;
+    fn set(&self, low: u8, high: u8, auto: bool, target: u8) -> zbus::Result<()>;
 
     #[zbus(property)]
-    fn preset(&self) -> zbus::Result<String>;
+    fn low(&self) -> zbus::Result<u8>;
+    #[zbus(property)]
+    fn high(&self) -> zbus::Result<u8>;
     #[zbus(property)]
     fn auto(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn target(&self) -> zbus::Result<u8>;
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Control {
-    pub preset: Preset,
-    pub auto: bool,
-    pub target: u8,
 }
 
 /// A connection to emberd. D-Bus starts the service on first use.
@@ -42,21 +36,16 @@ impl Service {
 
     /// Cheap to call often: zbus keeps the properties cached and current.
     pub fn control(&self) -> Result<Control, String> {
-        let name = self.0.preset().map_err(explain)?;
         Ok(Control {
-            preset: Preset::from_name(&name)
-                .ok_or_else(|| format!("emberd sent an unknown preset \"{name}\""))?,
+            low: self.0.low().map_err(explain)?,
+            high: self.0.high().map_err(explain)?,
             auto: self.0.auto().map_err(explain)?,
             target: self.0.target().map_err(explain)?,
         })
     }
 
-    pub fn set_preset(&self, preset: Preset) -> Result<(), String> {
-        self.0.set_preset(preset.name()).map_err(explain)
-    }
-
-    pub fn set_auto(&self, on: bool, target: u8) -> Result<(), String> {
-        self.0.set_auto(on, target).map_err(explain)
+    pub fn set(&self, to: Control) -> Result<(), String> {
+        self.0.set(to.low, to.high, to.auto, to.target).map_err(explain)
     }
 }
 

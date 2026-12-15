@@ -15,14 +15,14 @@ impl View {
         let config = &mut self.config;
         widgets::card(ui, |ui| {
             ui.label(RichText::new("Tray icon shows").size(14.0));
-            let options = Show::ALL.map(|s| (s.title().to_string(), String::new()));
+            let options = Show::ALL.map(|s| s.title());
             let chosen = Show::ALL.iter().position(|s| *s == config.icon);
             if let Some(i) = widgets::segmented(ui, &options, chosen) {
                 config.icon = Show::ALL[i];
             }
             ui.add_space(4.0);
             ui.label(RichText::new("Tray updates every").size(14.0));
-            let options = INTERVALS.map(|s| (format!("{s} s"), String::new()));
+            let options = INTERVALS.map(|s| format!("{s} s"));
             let chosen = INTERVALS.iter().position(|s| *s == config.interval);
             if let Some(i) = widgets::segmented(ui, &options, chosen) {
                 config.interval = INTERVALS[i];
@@ -43,7 +43,9 @@ impl View {
                     ("GPU", &mut config.gpu_alert),
                     ("Drives", &mut config.drive_alert),
                 ] {
-                    widgets::slider(ui, title, value, ALERT_RANGE);
+                    let shown = format!("{value} °C");
+                    let value = std::slice::from_mut(value);
+                    widgets::slider(ui, title, &shown, value, &ALERT_RANGE, None);
                 }
             }
         });

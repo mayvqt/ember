@@ -138,8 +138,7 @@ impl App {
             Action::OpenWindow => self.open_window(),
             Action::Show(icon) => self.save(Config { icon, ..self.config.clone() }),
             Action::Alerts(alerts) => self.save(Config { alerts, ..self.config.clone() }),
-            Action::Preset(preset) => self.monitor.change(|s| s.set_preset(preset)),
-            Action::Auto(on, target) => self.monitor.change(|s| s.set_auto(on, target)),
+            Action::Control(control) => self.monitor.set_control(control),
             Action::Quit => Ok(()),
         }
     }

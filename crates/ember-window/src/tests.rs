@@ -3,11 +3,11 @@
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, Rect, Shape, pos2, vec2};
 use ember_core::gpu::{Fan, Gpu};
 use ember_core::hwmon::Reading;
-use ember_core::power::{Limits, Preset};
-use ember_core::service::Control;
+use ember_core::power::{Control, Limits};
 
 use super::*;
-use crate::worker::Command;
+
+const CONTROL: Control = Control { low: 60, high: 100, auto: true, target: 80 };
 
 struct Page {
     ctx: egui::Context,
@@ -36,7 +36,7 @@ impl Page {
             limits: Some(Limits { min: 100.0, max: 216.0, default: 200.0 }),
             ..Gpu::default()
         };
-        let control = Control { preset: Preset::Full, auto: true, target: 80 };
+        let control = CONTROL;
         let snapshot = Snapshot {
             cpu_name: "AMD Ryzen Threadripper PRO 7995WX".into(),
             cpu: Some(100.0),
@@ -55,7 +55,7 @@ impl Page {
         Self { ctx, view, size: vec2(width, 2000.0) }
     }
 
-    fn draw(&mut self, events: Vec<Event>) -> (Vec<Text>, Option<Command>) {
+    fn draw(&mut self, events: Vec<Event>) -> (Vec<Text>, Option<Control>) {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
@@ -73,21 +73,37 @@ impl Page {
     }
 
     /// Clicks the text exactly as a user would see it.
-    fn click(&mut self, label: &str) -> Option<Command> {
+    fn click(&mut self, label: &str) -> Option<Control> {
+        let at = self.find(label).center();
+        self.drag(at, at)
+    }
+
+    fn find(&mut self, label: &str) -> Rect {
         self.draw(vec![]);
         let (texts, _) = self.draw(vec![]);
         let found = texts.iter().find(|t| t.text == label);
-        let pos = found.unwrap_or_else(|| panic!("{label} is not on the page")).rect.center();
-        let button = |pressed| Event::PointerButton {
+        found.unwrap_or_else(|| panic!("{label} is not on the page")).rect
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2) -> Option<Control> {
+        let button = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
             pressed,
             modifiers: Modifiers::NONE,
         };
-        self.draw(vec![Event::PointerMoved(pos)]);
-        let (_, pressed) = self.draw(vec![button(true)]);
-        let (_, released) = self.draw(vec![button(false)]);
-        pressed.or(released)
+        let steps = [
+            Event::PointerMoved(from),
+            button(from, true),
+            Event::PointerMoved(to),
+            button(to, false),
+        ];
+        // As in the app, what was asked for is shown until the service answers.
+        steps.into_iter().fold(None, |last, event| {
+            let (_, asked) = self.draw(vec![event]);
+            self.view.wanted = asked.or(self.view.wanted);
+            asked.or(last)
+        })
     }
 }
 
@@ -140,10 +156,25 @@ fn draws_before_the_first_reading() {
 
 #[test]
 fn power_controls_ask_the_service() {
+    assert_eq!(Page::new(440.0).click("Quiet"), Some(Control { high: 85, ..CONTROL }));
+    assert_eq!(Page::new(440.0).click("Max temp"), Some(Control { auto: false, ..CONTROL }));
+    assert_eq!(Page::new(440.0).click("Full"), None, "it is already chosen");
+}
+
+#[test]
+fn each_end_of_the_power_range_drags() {
     let mut page = Page::new(440.0);
-    assert_eq!(page.click("Quiet"), Some(Command::Preset(Preset::Quiet)));
-    assert_eq!(page.click("Automatic"), Some(Command::Auto(false, 80)));
-    assert_eq!(page.click("Full"), None, "it is already chosen");
+    let title = page.find("Power range");
+    let y = title.bottom() + 10.0 + 11.0;
+    let (left, right) = (title.left(), 440.0 - title.left());
+    // The card takes 50% to 108%; 60% and 100% are chosen.
+    let x = |percent: f32| left + 8.0 + (percent - 50.0) / 58.0 * (right - left - 16.0);
+    let asked = page.drag(pos2(x(60.0), y), pos2(left, y));
+    assert_eq!(asked, Some(Control { low: 50, ..CONTROL }));
+    let asked = page.drag(pos2(x(100.0), y), pos2(right, y));
+    assert_eq!(asked, Some(Control { low: 50, high: 108, ..CONTROL }));
+    let asked = page.drag(pos2(x(50.0), y), pos2(right, y));
+    assert_eq!(asked, Some(Control { low: 108, high: 108, ..CONTROL }), "they cannot cross");
 }
 
 #[test]

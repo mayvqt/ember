@@ -2,10 +2,11 @@
 
 use std::collections::VecDeque;
 use std::f32::consts::PI;
+use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Shape, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    self, Align2, Color32, CornerRadius, Key, Margin, Rect, Response, RichText, Sense, Shape,
+    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use ember_core::hwmon::Reading;
 
@@ -178,13 +179,8 @@ pub fn stats(ui: &mut Ui, stats: &[(&str, String)]) {
 }
 
 /// One choice out of a few; returns a newly picked index.
-pub fn segmented(
-    ui: &mut Ui,
-    options: &[(String, String)],
-    chosen: Option<usize>,
-) -> Option<usize> {
-    let tall = options.iter().any(|(_, detail)| !detail.is_empty());
-    let size = vec2(ui.available_width(), if tall { 52.0 } else { 36.0 });
+pub fn segmented(ui: &mut Ui, options: &[impl AsRef<str>], chosen: Option<usize>) -> Option<usize> {
+    let size = vec2(ui.available_width(), 36.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect_filled(rect, 12.0, SURFACE);
     let inner = rect.shrink(4.0);
@@ -197,12 +193,13 @@ pub fn segmented(
     };
     let enabled = ui.is_enabled();
     if let Some(chosen) = chosen {
-        let id = ui.scope_id().with(("segment", &options[0].0));
+        let id = ui.scope_id().with(("segment", options[0].as_ref()));
         let slid = ui.ctx().animate_value_with_time(id, chosen as f32, 0.15);
         ui.painter().rect_filled(cell(slid), 9.0, if enabled { EMBER } else { CONTAINER });
     }
     let mut picked = None;
-    for (i, (title, detail)) in options.iter().enumerate() {
+    for (i, title) in options.iter().enumerate() {
+        let title = title.as_ref();
         let cell = cell(i as f32);
         let response = ui.interact(cell, ui.scope_id().with(("segment", title)), Sense::click());
         response.widget_info(|| {
@@ -214,23 +211,8 @@ pub fn segmented(
             false if response.hovered() && enabled => TEXT,
             false => MUTED,
         };
-        let shift = if detail.is_empty() { 0.0 } else { 8.0 };
-        let centre = cell.center();
-        let painter = ui.painter();
-        painter.text(
-            centre - vec2(0.0, shift),
-            Align2::CENTER_CENTER,
-            title,
-            body_font(13.0),
-            colour,
-        );
-        painter.text(
-            centre + vec2(0.0, shift),
-            Align2::CENTER_CENTER,
-            detail,
-            body_font(11.0),
-            colour,
-        );
+        let font = body_font(13.0);
+        ui.painter().text(cell.center(), Align2::CENTER_CENTER, title, font, colour);
         focus_ring(ui, &response, cell, 9.0);
         if response.clicked() && chosen != Some(i) {
             picked = Some(i);
@@ -258,16 +240,102 @@ pub fn switch(ui: &mut Ui, title: &str, detail: &str, on: bool) -> bool {
     response.clicked()
 }
 
-/// A titled temperature slider; true while its value changes.
+/// A titled slider with a knob for each value, in ascending order. True while
+/// a value changes. `mark` is a value worth finding again, shown as a notch.
 pub fn slider(
     ui: &mut Ui,
     title: &str,
-    value: &mut u8,
-    range: std::ops::RangeInclusive<u8>,
+    shown: &str,
+    values: &mut [u8],
+    bounds: &RangeInclusive<u8>,
+    mark: Option<u8>,
 ) -> bool {
-    line(ui, RichText::new(title).size(13.0), RichText::new(format!("{value} °C")).size(13.0));
-    ui.spacing_mut().slider_width = ui.available_width();
-    ui.add(egui::Slider::new(value, range).show_value(false)).changed()
+    const KNOB: f32 = 8.0;
+    line(ui, RichText::new(title).size(13.0), RichText::new(shown).size(13.0));
+    let size = vec2(ui.available_width(), 22.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::DRAG | Sense::CLICK);
+    let (low, high) = (f32::from(*bounds.start()), f32::from(*bounds.end()));
+    let rail = rect.x_range().shrink(KNOB);
+    let x_of = |value: u8| {
+        let share = (f32::from(value) - low) / (high - low).max(1.0);
+        rail.min + share * rail.span()
+    };
+    let before = values.to_vec();
+
+    // A drag keeps the knob it started on, even when it meets the other one.
+    let held_id = response.id.with("held");
+    if let Some(pointer) = response.interact_pointer_pos() {
+        let value = low + (pointer.x - rail.min) / rail.span() * (high - low);
+        let value = value.clamp(low, high).round() as u8;
+        let held = ui.data(|data| data.get_temp::<usize>(held_id)).unwrap_or_else(|| {
+            let distance = |i: usize| (x_of(values[i]) - pointer.x).abs();
+            let last = values.len() - 1;
+            // Stacked knobs part towards the side that was grabbed.
+            let first_is_nearer = distance(0) < distance(last)
+                || distance(0) == distance(last) && pointer.x < x_of(values[0]);
+            if first_is_nearer { 0 } else { last }
+        });
+        ui.data_mut(|data| data.insert_temp(held_id, held));
+        move_to(values, held, value);
+    } else {
+        ui.data_mut(|data| data.remove::<usize>(held_id));
+    }
+
+    let y = rect.center().y;
+    let knobs: Vec<_> = (0..values.len())
+        .map(|i| {
+            let area = Rect::from_center_size(pos2(x_of(values[i]), y), Vec2::splat(2.0 * KNOB));
+            let id = response.id.with(i);
+            let knob = ui.interact(area, id, Sense::focusable_noninteractive());
+            let name = match (values.len(), i) {
+                (1, _) => title.to_string(),
+                (_, 0) => format!("{title}, lowest"),
+                _ => format!("{title}, highest"),
+            };
+            let value = f64::from(values[i]);
+            knob.widget_info(|| egui::WidgetInfo::slider(true, value, &name));
+            if knob.has_focus() {
+                let arrows = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
+                ui.memory_mut(|memory| memory.set_focus_lock_filter(id, arrows));
+                let (less, more) = ui.input(|input| {
+                    (input.num_presses(Key::ArrowLeft), input.num_presses(Key::ArrowRight))
+                });
+                let value = i32::from(values[i]) + more as i32 - less as i32;
+                let value = value.clamp(i32::from(*bounds.start()), i32::from(*bounds.end()));
+                move_to(values, i, value as u8);
+            }
+            knob.has_focus()
+        })
+        .collect();
+
+    let painter = ui.painter();
+    let band = |from: f32, to: f32, colour: Color32| {
+        let area = Rect::from_x_y_ranges(from..=to, y - 2.0..=y + 2.0);
+        painter.rect_filled(area, 2.0, colour);
+    };
+    band(rail.min, rail.max, CONTAINER);
+    if let Some(mark) = mark.filter(|mark| bounds.contains(mark)) {
+        let notch = Rect::from_center_size(pos2(x_of(mark), y), vec2(2.0, 12.0));
+        painter.rect_filled(notch, 1.0, OUTLINE);
+    }
+    let from = if values.len() > 1 { x_of(values[0]) } else { rail.min };
+    band(from, x_of(values[values.len() - 1]), EMBER);
+    let grabbed = response.hovered() || response.dragged();
+    for (value, focused) in values.iter().zip(knobs) {
+        let centre = pos2(x_of(*value), y);
+        painter.circle(centre, KNOB, TEXT, Stroke::new(3.0, CARD));
+        if focused || grabbed {
+            painter.circle_stroke(centre, KNOB, Stroke::new(1.5, EMBER));
+        }
+    }
+    values[..] != before[..]
+}
+
+/// Moves one value without letting it pass its neighbours.
+fn move_to(values: &mut [u8], index: usize, value: u8) {
+    let low = if index > 0 { values[index - 1] } else { u8::MIN };
+    let high = values.get(index + 1).copied().unwrap_or(u8::MAX);
+    values[index] = value.clamp(low, high);
 }
 
 /// Names on the left, temperatures on the right.

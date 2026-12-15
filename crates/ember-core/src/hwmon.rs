@@ -46,7 +46,7 @@ impl Sensors {
                 "coretemp" | "k10temp" | "zenpower" => found.add_cpu(&chip),
                 "nvme" | "drivetemp" => found.add_drive(&chip),
                 // Read through the gpu module instead.
-                "amdgpu" | "nouveau" => {}
+                "amdgpu" | "i915" | "xe" | "nouveau" => {}
                 _ => found.board.extend(inputs(&chip).into_iter().map(|(label, input)| {
                     let label = label.unwrap_or_else(|| file_number(&input));
                     Sensor { label: format!("{} {label}", chip_title(&name)), input }

@@ -13,6 +13,7 @@ use std::process::ExitCode;
 
 use eframe::egui::{self, Align, Layout, Margin, ScrollArea, Ui};
 use ember_core::config::Config;
+use ember_core::power::Control;
 use ember_core::service::claim;
 use history::History;
 use worker::{Snapshot, Worker};
@@ -72,6 +73,9 @@ pub struct View {
     history: History,
     config: Config,
     config_path: PathBuf,
+    /// Sent to the service but not confirmed yet; shown in place of its answer
+    /// so that a slider does not jump back while it is dragged.
+    wanted: Option<Control>,
     error: Option<String>,
     in_settings: bool,
 }
@@ -83,15 +87,23 @@ impl eframe::App for Ember {
                 match update {
                     Ok(snapshot) => {
                         self.view.history.push(snapshot.cpu, snapshot.gpu_celsius());
+                        if matches!(&snapshot.control, Some(Ok(now)) if self.view.wanted == Some(*now))
+                        {
+                            self.view.wanted = None;
+                        }
                         self.view.snapshot = snapshot;
                     }
-                    Err(e) => self.view.error = Some(e),
+                    Err(e) => {
+                        self.view.wanted = None;
+                        self.view.error = Some(e);
+                    }
                 }
             }
         }
         let command = self.view.show(ui);
         if let (Some(command), Some(worker)) = (command, &self.worker) {
             self.view.error = None;
+            self.view.wanted = Some(command);
             worker.send(command);
         }
     }
@@ -103,7 +115,7 @@ impl eframe::App for Ember {
 
 impl View {
     /// Draws the window and returns what the user asked the service to do.
-    fn show(&mut self, ui: &mut Ui) -> Option<worker::Command> {
+    fn show(&mut self, ui: &mut Ui) -> Option<Control> {
         let mut command = None;
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let side = ((ui.available_width() - MAX_WIDTH) / 2.0).max(MARGIN);

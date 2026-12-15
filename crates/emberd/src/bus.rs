@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{MutexGuard, PoisonError};
 
-use ember_core::power::Preset;
+use ember_core::power::Control;
 use ember_core::service::{NAME, PATH};
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
@@ -11,7 +11,7 @@ use zbus::zvariant::Value;
 use zbus::{Connection, fdo};
 
 use crate::Shared;
-use crate::controller::{Controller, Settings};
+use crate::controller::Controller;
 
 const ACTION: &str = "io.github.mayvqt.ember.set-power-limit";
 const ALLOW_PASSWORD_PROMPT: u32 = 1;
@@ -46,66 +46,50 @@ pub fn serve(shared: Shared) -> Result<zbus::blocking::Connection, String> {
 
 #[zbus::interface(name = "io.github.mayvqt.Ember1")]
 impl Service {
-    async fn set_preset(
+    #[allow(clippy::too_many_arguments)]
+    async fn set(
         &self,
-        name: &str,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] bus: &Connection,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> fdo::Result<()> {
-        authorize(bus, &header).await?;
-        let preset = Preset::from_name(name)
-            .ok_or_else(|| fdo::Error::InvalidArgs(format!("there is no preset \"{name}\"")))?;
-        self.change(|controller| controller.set_preset(preset))?;
-        Ok(self.preset_changed(&emitter).await?)
-    }
-
-    async fn set_auto(
-        &self,
-        on: bool,
+        low: u8,
+        high: u8,
+        auto: bool,
         target: u8,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
         authorize(bus, &header).await?;
-        self.change(|controller| controller.set_auto(on, target))?;
+        self.controller().set(Control { low, high, auto, target }).map_err(fdo::Error::Failed)?;
+        self.0.1.notify_one();
+        self.low_changed(&emitter).await?;
+        self.high_changed(&emitter).await?;
         self.auto_changed(&emitter).await?;
         Ok(self.target_changed(&emitter).await?)
     }
 
     #[zbus(property)]
-    fn preset(&self) -> &'static str {
-        self.settings().preset.name()
+    fn low(&self) -> u8 {
+        self.controller().control().low
+    }
+
+    #[zbus(property)]
+    fn high(&self) -> u8 {
+        self.controller().control().high
     }
 
     #[zbus(property)]
     fn auto(&self) -> bool {
-        self.settings().auto
+        self.controller().control().auto
     }
 
     #[zbus(property)]
     fn target(&self) -> u8 {
-        self.settings().target
+        self.controller().control().target
     }
 }
 
 impl Service {
     fn controller(&self) -> MutexGuard<'_, Controller> {
         self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn settings(&self) -> Settings {
-        self.controller().settings()
-    }
-
-    fn change(
-        &self,
-        change: impl FnOnce(&mut Controller) -> Result<(), String>,
-    ) -> fdo::Result<()> {
-        change(&mut self.controller()).map_err(fdo::Error::Failed)?;
-        self.0.1.notify_one();
-        Ok(())
     }
 }
 

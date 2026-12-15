@@ -2,6 +2,7 @@
 
 use eframe::egui::{Align, Layout, Ui};
 use ember_core::gpu::Gpu;
+use ember_core::hwmon::Reading;
 
 use crate::theme::{CPU, GPU, muted};
 use crate::{View, widgets};
@@ -55,4 +56,7 @@ fn stats(ui: &mut Ui, gpu: &Gpu) {
             ("Fan", or_dash(gpu.fan.map(|f| f.to_string()))),
         ],
     );
+    if let Some(celsius) = gpu.hotspot {
+        widgets::readings(ui, &[Reading { label: "Hotspot".into(), celsius }]);
+    }
 }

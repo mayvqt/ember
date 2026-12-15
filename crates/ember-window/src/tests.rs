@@ -42,6 +42,7 @@ impl Page {
             celsius: Some(100.0),
             watts: Some(1000.0),
             megahertz: Some(3135),
+            hotspot: Some(110.0),
             fan: Some(Fan::Rpm(3000)),
             limit: Some(200.0),
             limits: Some(Limits { min: 100.0, max: 216.0, default: 200.0 }),
@@ -201,9 +202,13 @@ fn each_end_of_the_power_range_drags() {
 fn warns_about_a_very_hot_max_temp() {
     let mut page = Page::on(Tab::Gpu);
     page.find("Stay below");
-    assert!(page.draw(vec![]).0.iter().all(|t| t.text != "Very hot for a graphics card"));
+    assert!(page.draw(vec![]).0.iter().all(|t| t.text != "Very hot for this graphics card"));
     page.view.snapshot.state = state(Control { target: 95, ..CONTROL }, Fans::default()).map(Ok);
-    page.find("Very hot for a graphics card");
+    page.find("Very hot for this graphics card");
+    // A card that says it runs cooler is warned about sooner.
+    let mut page = Page::on(Tab::Gpu);
+    page.view.snapshot.gpus[0].max_celsius = Some(75.0);
+    page.find("Very hot for this graphics card");
 }
 
 #[test]

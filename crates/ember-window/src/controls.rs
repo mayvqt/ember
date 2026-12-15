@@ -1,16 +1,13 @@
 //! The GPU tab: its power limit and how its fans run.
 
 use eframe::egui::{RichText, Ui};
-use ember_core::fan::{FULL_AT, Fans, Mode, SPEEDS, Support};
+use ember_core::fan::{Fans, Mode, SPEEDS, Support};
 use ember_core::gpu::Gpu;
 use ember_core::power::{Control, Limits, TARGETS};
 use ember_core::service::State;
 
 use crate::theme::{HOT, muted};
 use crate::{View, curve, widgets};
-
-/// Max temps above this are marked as a risk: cards slow themselves near it.
-const VERY_HOT: u8 = 90;
 
 impl View {
     /// Returns what the user asked the service for.
@@ -26,16 +23,16 @@ impl View {
         let state = self.wanted.unwrap_or(confirmed);
         let mut wanted = state;
         if let Some(limits) = gpu.limits {
-            wanted.control = widgets::card(ui, |ui| power(ui, limits, state.control));
+            wanted.control = widgets::card(ui, |ui| power(ui, limits, state.control, gpu));
         }
         if let Some(support) = gpu.fans {
-            wanted.fans = widgets::card(ui, |ui| fans(ui, state.fans, support, gpu.celsius));
+            wanted.fans = widgets::card(ui, |ui| fans(ui, state.fans, support, gpu));
         }
         (wanted != state).then_some(wanted)
     }
 }
 
-fn power(ui: &mut Ui, card: Limits, control: Control) -> Control {
+fn power(ui: &mut Ui, card: Limits, control: Control, gpu: &Gpu) -> Control {
     let mut wanted = control;
     let percents = card.percents();
     let within = |percent: u8| percent.clamp(*percents.start(), *percents.end());
@@ -71,16 +68,18 @@ fn power(ui: &mut Ui, card: Limits, control: Control) -> Control {
     if control.auto {
         let value = format!("{} °C", control.target);
         let target = std::slice::from_mut(&mut wanted.target);
-        widgets::slider(ui, "Stay below", &value, target, &TARGETS, Some(VERY_HOT));
-        if control.target > VERY_HOT {
-            let warning = "Very hot for a graphics card";
+        // Marked as a risk from where the card itself counts as very hot.
+        let very_hot = gpu.very_hot() as u8;
+        widgets::slider(ui, "Stay below", &value, target, &TARGETS, Some(very_hot));
+        if control.target > very_hot {
+            let warning = "Very hot for this graphics card";
             ui.label(RichText::new(warning).size(12.0).color(HOT));
         }
     }
     wanted
 }
 
-fn fans(ui: &mut Ui, fans: Fans, card: Support, celsius: Option<f32>) -> Fans {
+fn fans(ui: &mut Ui, fans: Fans, card: Support, gpu: &Gpu) -> Fans {
     let mut wanted = fans;
     ui.label(RichText::new("Fans").size(14.0));
     let chosen = Mode::ALL.iter().position(|mode| *mode == fans.mode);
@@ -98,14 +97,21 @@ fn fans(ui: &mut Ui, fans: Fans, card: Support, celsius: Option<f32>) -> Fans {
             widgets::slider(ui, "Speed", &shown, fixed, &SPEEDS, None);
         }
         Mode::Curve => {
+            // The marker shows the temperature the curve is followed by.
+            let celsius = match card {
+                Support::Speed => gpu.celsius,
+                Support::Curve => gpu.hotspot.or(gpu.celsius),
+            };
             if let Some((index, to)) = curve::editor(ui, fans, celsius) {
                 wanted = wanted.with_point(index, to);
             }
         }
     }
     ui.label(muted(match card {
-        Support::Speed => format!("Full speed from {FULL_AT} °C, whatever is set here."),
-        Support::Curve => "This card goes by its hotspot, which is hotter than shown.".into(),
+        Support::Speed => {
+            format!("Full speed from {:.0} °C, whatever is set here.", gpu.very_hot())
+        }
+        Support::Curve => "The card follows this by its hotspot temperature.".into(),
     }));
     wanted
 }

@@ -10,6 +10,8 @@ pub struct Card {
     hwmon: PathBuf,
     name: String,
     temperature: Option<PathBuf>,
+    hotspot: Option<PathBuf>,
+    max_celsius: Option<f32>,
     limits: Option<Limits>,
     fans: Option<Fans>,
 }
@@ -25,20 +27,29 @@ pub fn find(root: &Path) -> Vec<Card> {
 impl Card {
     fn open(hwmon: PathBuf) -> Self {
         let sensors = inputs(&hwmon);
-        let edge = sensors.iter().position(|(label, _)| label.as_deref() == Some("edge"));
-        let temperature = sensors.into_iter().nth(edge.unwrap_or(0)).map(|(_, input)| input);
+        let labelled = |name| sensors.iter().find(|(label, _)| label.as_deref() == Some(name));
+        let temperature = labelled("edge").or(sensors.first()).map(|(_, input)| input.clone());
+        let hotspot = labelled("junction").map(|(_, input)| input.clone());
+        // The card throttles hard at its critical temperature; well short of
+        // it is as hot as it should run.
+        let critical = temperature.as_ref().and_then(|input| {
+            let file = input.file_name()?.to_str()?.replace("input", "crit");
+            number(&input.with_file_name(file))
+        });
+        let max_celsius = critical.map(|millidegrees| millidegrees / 1000.0 - 10.0);
         let file = |name| watts(&hwmon, name);
         let limits = file("power1_cap_max")
             .zip(file("power1_cap_default"))
             .and_then(|(max, default)| limits(file("power1_cap_min").unwrap_or(0.0), max, default));
         let name = pci_names::of(&hwmon.join("device")).unwrap_or_else(|| "AMD Radeon".into());
         let fans = Fans::find(&hwmon);
-        Self { hwmon, name, temperature, limits, fans }
+        Self { hwmon, name, temperature, hotspot, max_celsius, limits, fans }
     }
 
     pub fn read(&self) -> Gpu {
         let mut gpu = Gpu {
             name: self.name.clone(),
+            max_celsius: self.max_celsius,
             limits: self.limits,
             fans: self.fans.as_ref().map(Fans::support),
             ..Gpu::default()
@@ -48,7 +59,10 @@ impl Card {
             return gpu;
         }
         let file = |name| number(&self.hwmon.join(name));
-        gpu.celsius = self.temperature.as_deref().and_then(number).map(|t| t / 1000.0);
+        let celsius =
+            |input: &Option<PathBuf>| input.as_deref().and_then(number).map(|t| t / 1000.0);
+        gpu.celsius = celsius(&self.temperature);
+        gpu.hotspot = celsius(&self.hotspot);
         // Which of the two exists depends on the card's generation.
         gpu.watts =
             watts(&self.hwmon, "power1_average").or_else(|| watts(&self.hwmon, "power1_input"));
@@ -82,6 +96,7 @@ mod tests {
             ("hwmon4/name", "amdgpu"),
             ("hwmon4/temp1_label", "edge"),
             ("hwmon4/temp1_input", "61000"),
+            ("hwmon4/temp1_crit", "100000"),
             ("hwmon4/temp2_label", "junction"),
             ("hwmon4/temp2_input", "75000"),
             ("hwmon4/power1_average", "180000000"),
@@ -102,7 +117,8 @@ mod tests {
     fn reads_and_limits_a_card() {
         let (_tree, cards) = card(&[]);
         let gpu = cards[0].read();
-        assert_eq!(gpu.celsius, Some(61.0));
+        assert_eq!((gpu.celsius, gpu.hotspot), (Some(61.0), Some(75.0)));
+        assert_eq!((gpu.max_celsius, gpu.very_hot()), (Some(90.0), 90.0));
         assert_eq!(gpu.watts, Some(180.0));
         assert_eq!(gpu.megahertz, Some(2310));
         assert_eq!(gpu.fan, Some(Fan::Rpm(1450)));

@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use nvml_wrapper::Nvml;
-use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
+use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor, TemperatureThreshold};
 use nvml_wrapper::error::NvmlError;
 
 use super::{Fan, Gpu, is_asleep, limits};
@@ -14,6 +14,7 @@ struct Card {
     name: String,
     pci_device: PathBuf,
     limits: Option<Limits>,
+    max_celsius: Option<f32>,
     /// How many fans can be set, and the slowest and fastest they accept.
     fans: Option<(u32, u32, u32)>,
 }
@@ -96,11 +97,16 @@ impl Card {
         });
         let fans = device.num_fans().ok().filter(|count| *count > 0);
         let fans = fans.zip(device.min_max_fan_speed().ok()).map(|(n, (min, max))| (n, min, max));
+        // Older drivers give only the point of throttling, a little above.
+        let threshold = |which| device.temperature_threshold(which).ok().map(|t| t as f32);
+        let max_celsius = threshold(TemperatureThreshold::GpuMax)
+            .or_else(|| Some(threshold(TemperatureThreshold::Slowdown)? - 5.0));
         Ok(Self {
             index,
             name: device.name()?,
             pci_device: PathBuf::from("/sys/bus/pci/devices").join(bus_id),
             limits,
+            max_celsius,
             fans,
         })
     }
@@ -108,6 +114,7 @@ impl Card {
     fn read(&self, nvml: &Nvml) -> Gpu {
         let mut gpu = Gpu {
             name: self.name.clone(),
+            max_celsius: self.max_celsius,
             limits: self.limits,
             fans: self.fans.map(|_| Support::Speed),
             ..Gpu::default()

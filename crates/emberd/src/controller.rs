@@ -4,7 +4,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use ember_core::fan::{Fans, Mode, Order, settled};
+use ember_core::fan::{Card, Fans, Mode, Order, settled};
 use ember_core::gpu::{Gpu, Gpus, can_cool, can_limit};
 use ember_core::power::{Control, Limits};
 use ember_core::service::State;
@@ -142,7 +142,8 @@ impl Controller {
         for (index, gpu) in gpus.iter().enumerate() {
             let Some(support) = gpu.fans.filter(|_| !gpu.asleep) else { continue };
             self.felt[index] = gpu.celsius.map(|celsius| settled(self.felt[index], celsius));
-            let order = fans.order(support, self.felt[index]);
+            let card = Card { support, celsius: self.felt[index], full_at: gpu.very_hot() };
+            let order = fans.order(card);
             // A speed is sent every time: a card that slept has forgotten it.
             if matches!(order, Order::Speed(_)) || self.sent[index] != Some(order) {
                 cards.set_fans(index, order)?;

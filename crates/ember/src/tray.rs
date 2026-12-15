@@ -163,6 +163,7 @@ impl Tray for TrayIcon {
 
 pub fn gpu_details(gpu: &Gpu) -> String {
     let parts = [
+        gpu.hotspot.map(|h| format!("Hotspot {h:.0} °C")),
         gpu.watts.map(|w| format!("{w:.0} W")),
         gpu.megahertz.map(|m| format!("{m} MHz")),
         gpu.fan.map(|f| format!("Fan {}", f.to_string().to_lowercase())),

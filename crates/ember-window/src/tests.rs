@@ -198,3 +198,11 @@ fn settings_are_saved() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!(saved.icon, ember_core::config::Show::Both);
 }
+
+#[test]
+fn warns_about_a_very_hot_max_temp() {
+    let mut page = Page::new(360.0);
+    page.view.snapshot.control = Some(Ok(Control { target: 95, ..CONTROL }));
+    assert_tidy(&mut page);
+    page.find("Very hot for a graphics card");
+}

@@ -5,8 +5,11 @@ use ember_core::gpu::Gpu;
 use ember_core::hwmon::Reading;
 use ember_core::power::{Control, Limits, TARGETS};
 
-use crate::theme::{CPU, GPU, MUTED, muted};
+use crate::theme::{CPU, GPU, HOT, MUTED, muted};
 use crate::{View, widgets};
+
+/// Max temps above this are marked as a risk: cards slow themselves near it.
+const VERY_HOT: u8 = 90;
 
 impl View {
     pub fn overview(&mut self, ui: &mut Ui) -> Option<Control> {
@@ -121,7 +124,11 @@ impl View {
         if control.auto {
             let value = format!("{} °C", control.target);
             let target = std::slice::from_mut(&mut wanted.target);
-            widgets::slider(ui, "Stay below", &value, target, &TARGETS, None);
+            widgets::slider(ui, "Stay below", &value, target, &TARGETS, Some(VERY_HOT));
+            if control.target > VERY_HOT {
+                let warning = "Very hot for a graphics card";
+                ui.label(RichText::new(warning).size(12.0).color(HOT));
+            }
         }
         (wanted != control).then_some(wanted)
     }

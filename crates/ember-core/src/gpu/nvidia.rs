@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use nvml_wrapper::Nvml;
-use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
+use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor, TemperatureThreshold};
 use nvml_wrapper::error::NvmlError;
 
 use super::{Fan, Gpu, is_asleep, limits};
@@ -14,6 +14,7 @@ struct Card {
     name: String,
     pci_device: PathBuf,
     limits: Option<Limits>,
+    max_celsius: Option<f32>,
     /// How many fans can be set, and the slowest and fastest they accept.
     fans: Option<(u32, u32, u32)>,
 }
@@ -64,6 +65,13 @@ impl Cards {
             .map_err(|e| format!("{} refused a {watts:.0} W power limit: {e}", card.name))
     }
 
+    pub fn fan_rpms(&self, index: usize) -> Vec<u32> {
+        let card = &self.cards[index];
+        let device = self.library.as_ref().and_then(|nvml| nvml.device_by_index(card.index).ok());
+        let (Some(device), Some((count, _, _))) = (device, card.fans) else { return Vec::new() };
+        (0..count).filter_map(|fan| device.fan_speed_rpm(fan).ok()).collect()
+    }
+
     pub fn set_fans(&self, index: usize, order: Order) -> Result<(), String> {
         let nvml = self.library.as_ref().ok_or("NVIDIA's driver is not loaded")?;
         let card = &self.cards[index];
@@ -96,11 +104,16 @@ impl Card {
         });
         let fans = device.num_fans().ok().filter(|count| *count > 0);
         let fans = fans.zip(device.min_max_fan_speed().ok()).map(|(n, (min, max))| (n, min, max));
+        // Older drivers give only the point of throttling, a little above.
+        let threshold = |which| device.temperature_threshold(which).ok().map(|t| t as f32);
+        let max_celsius = threshold(TemperatureThreshold::GpuMax)
+            .or_else(|| Some(threshold(TemperatureThreshold::Slowdown)? - 5.0));
         Ok(Self {
             index,
             name: device.name()?,
             pci_device: PathBuf::from("/sys/bus/pci/devices").join(bus_id),
             limits,
+            max_celsius,
             fans,
         })
     }
@@ -108,6 +121,8 @@ impl Card {
     fn read(&self, nvml: &Nvml) -> Gpu {
         let mut gpu = Gpu {
             name: self.name.clone(),
+            pci: self.pci_device.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            max_celsius: self.max_celsius,
             limits: self.limits,
             fans: self.fans.map(|_| Support::Speed),
             ..Gpu::default()

@@ -120,6 +120,35 @@ impl Service {
     fn fan_curve(&self) -> Vec<Point> {
         self.controller().state().fans.curve.to_vec()
     }
+
+    async fn set_fan_floor(
+        &self,
+        card: &str,
+        floor: u8,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
+    ) -> fdo::Result<()> {
+        authorize(bus, &header, SET_FANS).await?;
+        self.controller().set_fan_floor(card, floor).map_err(fdo::Error::Failed)
+    }
+
+    async fn calibrate_fans(
+        &self,
+        card: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
+    ) -> fdo::Result<()> {
+        authorize(bus, &header, SET_FANS).await?;
+        self.controller().calibrate_fans(card).map_err(fdo::Error::Failed)?;
+        self.0.1.notify_one();
+        Ok(())
+    }
+
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn fan_status(&self) -> (HashMap<String, u8>, String, String) {
+        let status = self.controller().fan_status().clone();
+        (status.floors, status.calibrating, status.problem)
+    }
 }
 
 impl Service {

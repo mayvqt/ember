@@ -9,9 +9,9 @@ pub const TEMPS: RangeInclusive<u8> = 30..=100;
 /// Fixed speeds that can be chosen, in percent. A curve may also go to zero.
 pub const SPEEDS: RangeInclusive<u8> = 20..=100;
 
-/// At this temperature a fan Ember's service runs goes to full speed, whatever
-/// was chosen: a low fixed speed must not cook the card.
-pub const FULL_AT: u8 = 90;
+/// Slowest steady speeds a card can be given, in percent. The lowest is no
+/// floor at all, as nothing slower can be chosen.
+pub const FLOORS: RangeInclusive<u8> = 20..=60;
 
 /// How far a card must cool before its fans slow down again. Without the gap
 /// they would start and stop around a step in the curve.
@@ -78,6 +78,20 @@ pub enum Support {
     Curve,
 }
 
+/// What deciding a card's fans takes.
+#[derive(Clone, Copy, Debug)]
+pub struct Card {
+    pub support: Support,
+    /// None when the card does not say how hot it is.
+    pub celsius: Option<f32>,
+    /// From this temperature a fan Ember's service runs goes to full speed,
+    /// whatever was chosen: a low fixed speed must not cook the card.
+    pub full_at: f32,
+    /// The slowest speed the fans hold steadily. Slower ones are raised to it,
+    /// except zero, which still stops fans that can stop.
+    pub floor: u8,
+}
+
 /// What a card is told to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -138,17 +152,17 @@ impl Fans {
         speed.unwrap_or(last.1).round() as u8
     }
 
-    /// What to tell a card that is at `celsius`, if it says.
-    pub fn order(self, card: Support, celsius: Option<f32>) -> Order {
-        let safe = |speed: u8| match celsius {
-            Some(celsius) if celsius >= f32::from(FULL_AT) => 100,
-            _ => speed,
+    pub fn order(self, card: Card) -> Order {
+        let safe = |speed: u8| match card.celsius {
+            Some(celsius) if celsius >= card.full_at => 100,
+            _ if speed == 0 => 0,
+            _ => speed.max(card.floor),
         };
-        match (self.mode, card, celsius) {
+        match (self.mode, card.support, card.celsius) {
             (Mode::Auto, _, _) => Order::Auto,
             (Mode::Fixed, Support::Speed, _) => Order::Speed(safe(self.fixed)),
             (Mode::Fixed, Support::Curve, _) => {
-                Order::Curve(self.curve.map(|(t, _)| (t, self.fixed)))
+                Order::Curve(self.curve.map(|(temp, _)| (temp, self.fixed)))
             }
             (Mode::Curve, Support::Speed, Some(celsius)) => {
                 Order::Speed(safe(self.speed_at(celsius)))
@@ -184,24 +198,43 @@ mod tests {
         assert_eq!(used, [48.0, 50.0, 50.0, 50.0, 49.0, 52.0]);
     }
 
+    fn order(fans: Fans, support: Support, celsius: Option<f32>) -> Order {
+        fans.order(Card { support, celsius, full_at: 90.0, floor: 20 })
+    }
+
     #[test]
     fn orders_what_each_card_can_do() {
         let fixed = Fans { mode: Mode::Fixed, ..FANS };
-        assert_eq!(FANS.order(Support::Speed, Some(70.0)), Order::Speed(50));
-        assert_eq!(FANS.order(Support::Speed, None), Order::Auto);
-        assert_eq!(FANS.order(Support::Curve, None), Order::Curve(FANS.curve));
-        assert_eq!(fixed.order(Support::Speed, Some(70.0)), Order::Speed(50));
+        assert_eq!(order(FANS, Support::Speed, Some(70.0)), Order::Speed(50));
+        assert_eq!(order(FANS, Support::Speed, None), Order::Auto);
+        assert_eq!(order(FANS, Support::Curve, None), Order::Curve(FANS.curve));
+        assert_eq!(order(fixed, Support::Speed, Some(70.0)), Order::Speed(50));
         let flat = [(40, 50), (50, 50), (60, 50), (80, 50), (90, 50)];
-        assert_eq!(fixed.order(Support::Curve, Some(70.0)), Order::Curve(flat));
-        assert_eq!(Fans::default().order(Support::Speed, Some(70.0)), Order::Auto);
+        assert_eq!(order(fixed, Support::Curve, Some(70.0)), Order::Curve(flat));
+        assert_eq!(order(Fans::default(), Support::Speed, Some(70.0)), Order::Auto);
     }
 
     #[test]
     fn a_hot_card_gets_full_speed() {
         let fixed = Fans { mode: Mode::Fixed, ..FANS };
-        assert_eq!(fixed.order(Support::Speed, Some(90.0)), Order::Speed(100));
+        assert_eq!(order(fixed, Support::Speed, Some(90.0)), Order::Speed(100));
         let lazy = Fans { curve: [(40, 0), (50, 10), (60, 10), (95, 20), (100, 30)], ..FANS };
-        assert_eq!(lazy.order(Support::Speed, Some(92.0)), Order::Speed(100));
+        assert_eq!(order(lazy, Support::Speed, Some(92.0)), Order::Speed(100));
+        let early = Card { support: Support::Speed, celsius: Some(82.0), full_at: 80.0, floor: 20 };
+        assert_eq!(fixed.order(early), Order::Speed(100));
+    }
+
+    #[test]
+    fn speeds_below_the_floor_are_raised_to_it() {
+        let card = |celsius| Card { support: Support::Speed, celsius, full_at: 90.0, floor: 50 };
+        let speeds = [40.0, 45.0, 55.0, 85.0].map(|celsius| FANS.order(card(Some(celsius))));
+        assert_eq!(
+            speeds.map(|order| order),
+            [0, 50, 50, 85].map(Order::Speed),
+            "zero still stops"
+        );
+        let fixed = Fans { mode: Mode::Fixed, fixed: 30, ..FANS };
+        assert_eq!(fixed.order(card(None)), Order::Speed(50));
     }
 
     #[test]

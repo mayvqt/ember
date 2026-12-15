@@ -19,7 +19,7 @@ use eframe::egui::{self, Align, Layout, Margin, ScrollArea, Ui};
 use ember_core::config::Config;
 use ember_core::service::{State, claim};
 use history::History;
-use worker::{Snapshot, Worker};
+use worker::{Command, Snapshot, Worker};
 
 const APP_ID: &str = "io.github.mayvqt.Ember";
 const BUS_NAME: &str = "io.github.mayvqt.Ember.Window";
@@ -76,6 +76,8 @@ pub struct View {
     /// Sent to the service but not confirmed yet; shown in place of its answer
     /// so that a slider does not jump back while it is dragged.
     wanted: Option<State>,
+    /// The same for the slowest steady fan speed.
+    floor: Option<u8>,
     error: Option<String>,
     tab: Tab,
 }
@@ -111,17 +113,21 @@ impl eframe::App for Ember {
                     if matches!(&snapshot.state, Some(Ok(now)) if self.view.wanted == Some(*now)) {
                         self.view.wanted = None;
                     }
+                    if self.view.floor == Some(snapshot.floor()) {
+                        self.view.floor = None;
+                    }
                     self.view.snapshot = snapshot;
                 }
                 Err(e) => {
                     self.view.wanted = None;
+                    self.view.floor = None;
                     self.view.error = Some(e);
                 }
             }
         }
         if let Some(command) = self.view.show(ui) {
             self.view.error = None;
-            self.view.wanted = Some(command);
+            self.view.expect(&command);
             self.worker.send(command);
         }
     }
@@ -132,8 +138,17 @@ impl eframe::App for Ember {
 }
 
 impl View {
+    /// Shows what was asked for until the service answers.
+    fn expect(&mut self, command: &Command) {
+        match command {
+            Command::Set(state) => self.wanted = Some(*state),
+            Command::Floor(_, floor) => self.floor = Some(*floor),
+            Command::Calibrate(_) => {}
+        }
+    }
+
     /// Draws the window and returns what the user asked the service to do.
-    fn show(&mut self, ui: &mut Ui) -> Option<State> {
+    fn show(&mut self, ui: &mut Ui) -> Option<Command> {
         let mut command = None;
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let side = ((ui.available_width() - MAX_WIDTH) / 2.0).max(MARGIN);

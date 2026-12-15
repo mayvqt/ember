@@ -32,9 +32,15 @@ impl std::fmt::Display for Fan {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Gpu {
     pub name: String,
+    /// The card's PCI address, which tells it from another of the same name.
+    pub pci: String,
     /// Powered down by the laptop's hybrid graphics; nothing else is read.
     pub asleep: bool,
     pub celsius: Option<f32>,
+    /// The hottest spot on the chip, where the card reports one.
+    pub hotspot: Option<f32>,
+    /// The hottest the card is meant to run, by its own account.
+    pub max_celsius: Option<f32>,
     pub watts: Option<f32>,
     pub megahertz: Option<u32>,
     pub fan: Option<Fan>,
@@ -44,6 +50,14 @@ pub struct Gpu {
     pub limits: Option<Limits>,
     /// None when the card's fans cannot be set.
     pub fans: Option<Support>,
+}
+
+impl Gpu {
+    /// Where this card counts as very hot: its own figure, or 90 °C when it
+    /// gives none. Kept within reason, as sensors do report nonsense.
+    pub fn very_hot(&self) -> f32 {
+        self.max_celsius.map_or(90.0, |max| max.clamp(70.0, 95.0))
+    }
 }
 
 #[derive(Default)]
@@ -84,6 +98,15 @@ impl Gpus {
             Card::Nvidia(index) => self.nvidia.set_fans(index, order),
             Card::Amd(card) => card.set_fans(order),
             Card::Intel(_) => Err("Intel cards run their own fans".into()),
+        }
+    }
+
+    /// How fast each fan of the card at `index` turns, in RPM.
+    pub fn fan_rpms(&self, index: usize) -> Vec<u32> {
+        match self.card(index) {
+            Card::Nvidia(index) => self.nvidia.fan_rpms(index),
+            Card::Amd(card) => card.fan_rpms(),
+            Card::Intel(_) => Vec::new(),
         }
     }
 

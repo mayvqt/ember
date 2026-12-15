@@ -11,8 +11,14 @@ use crate::widgets::{filled_line, line};
 const KNOB: f32 = 7.0;
 
 /// Returns the point the user is moving and where to, which may be further
-/// than its neighbours allow.
-pub fn editor(ui: &mut Ui, fans: Fans, now: Option<f32>) -> Option<(usize, Point)> {
+/// than its neighbours allow. Speeds below `floor` are shaded: the fans are
+/// run at the floor there instead.
+pub fn editor(
+    ui: &mut Ui,
+    fans: Fans,
+    now: Option<f32>,
+    floor: Option<u8>,
+) -> Option<(usize, Point)> {
     let curve = fans.curve;
     let shown = now.map_or("–".into(), |c| format!("{c:.0} °C → {}%", fans.speed_at(c)));
     line(ui, RichText::new("Speed by temperature").size(13.0), RichText::new(shown).size(13.0));
@@ -69,6 +75,10 @@ pub fn editor(ui: &mut Ui, fans: Fans, now: Option<f32>) -> Option<(usize, Point
     }
 
     let painter = ui.painter();
+    if let Some(floor) = floor {
+        let unsteady = plot.with_min_y(y_of(floor.into()));
+        painter.rect_filled(unsteady, 0.0, CONTAINER.gamma_multiply(0.5));
+    }
     let label = body_font(11.0);
     for speed in [0.0, 50.0, 100.0] {
         let y = y_of(speed);

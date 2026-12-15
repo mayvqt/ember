@@ -7,7 +7,7 @@ url='https://github.com/mayvqt/ember'
 license=(BSD-2-Clause OFL-1.1)
 depends=(dbus gcc-libs glibc libglvnd libxkbcommon polkit wayland)
 optdepends=('nvidia-utils: NVIDIA cards'
-            'hwdata: names of AMD cards')
+            'hwdata: names of AMD and Intel cards')
 makedepends=(cargo git)
 provides=(ember-monitor)
 conflicts=(ember-monitor)

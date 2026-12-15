@@ -52,18 +52,15 @@ fn run() -> Result<(), String> {
         Box::new(move |cc| {
             theme::apply(&cc.egui_ctx);
             let worker = Worker::start(cc.egui_ctx.clone());
-            let ember = Ember {
-                worker: Some(worker),
-                view: View { config, config_path, ..View::default() },
-            };
-            Ok(Box::new(ember))
+            let view = View { config, config_path, ..View::default() };
+            Ok(Box::new(Ember { worker, view }))
         }),
     )
     .map_err(|e| format!("cannot open the window: {e}"))
 }
 
 struct Ember {
-    worker: Option<Worker>,
+    worker: Worker,
     view: View,
 }
 
@@ -82,29 +79,26 @@ pub struct View {
 
 impl eframe::App for Ember {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        if let Some(worker) = &self.worker {
-            while let Some(update) = worker.next() {
-                match update {
-                    Ok(snapshot) => {
-                        self.view.history.push(snapshot.cpu, snapshot.gpu_celsius());
-                        if matches!(&snapshot.control, Some(Ok(now)) if self.view.wanted == Some(*now))
-                        {
-                            self.view.wanted = None;
-                        }
-                        self.view.snapshot = snapshot;
-                    }
-                    Err(e) => {
+        while let Some(update) = self.worker.next() {
+            match update {
+                Ok(snapshot) => {
+                    self.view.history.push(snapshot.cpu, snapshot.gpu_celsius());
+                    if matches!(&snapshot.control, Some(Ok(now)) if self.view.wanted == Some(*now))
+                    {
                         self.view.wanted = None;
-                        self.view.error = Some(e);
                     }
+                    self.view.snapshot = snapshot;
+                }
+                Err(e) => {
+                    self.view.wanted = None;
+                    self.view.error = Some(e);
                 }
             }
         }
-        let command = self.view.show(ui);
-        if let (Some(command), Some(worker)) = (command, &self.worker) {
+        if let Some(command) = self.view.show(ui) {
             self.view.error = None;
             self.view.wanted = Some(command);
-            worker.send(command);
+            self.worker.send(command);
         }
     }
 

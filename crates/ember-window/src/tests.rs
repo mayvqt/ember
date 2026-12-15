@@ -36,7 +36,6 @@ impl Page {
             limits: Some(Limits { min: 100.0, max: 216.0, default: 200.0 }),
             ..Gpu::default()
         };
-        let control = CONTROL;
         let snapshot = Snapshot {
             cpu_name: "AMD Ryzen Threadripper PRO 7995WX".into(),
             cpu: Some(100.0),
@@ -44,7 +43,7 @@ impl Page {
             gpus: vec![gpu],
             drives: readings("An NVMe drive with a very long model name indeed", 2),
             board: readings("Gigabyte", 6),
-            control: Some(Ok(control)),
+            control: Some(Ok(CONTROL)),
         };
         let mut view = View { snapshot, ..View::default() };
         for i in 0..200 {

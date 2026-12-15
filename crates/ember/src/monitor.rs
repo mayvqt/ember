@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use ember_core::gpu::{Gpu, Gpus, hottest};
+use ember_core::gpu::{Gpu, Gpus, can_limit, hottest};
 use ember_core::hwmon::{Reading, Sensors};
 use ember_core::power::Control;
 use ember_core::service::Service;
@@ -33,7 +33,7 @@ impl Latest {
     }
 
     pub fn can_limit_gpu(&self) -> bool {
-        self.gpus.iter().any(|gpu| gpu.limits.is_some())
+        can_limit(&self.gpus)
     }
 }
 
@@ -71,9 +71,10 @@ impl Monitor {
     }
 
     fn service(&mut self) -> Result<&Service, String> {
-        if self.service.is_none() {
-            self.service = Some(Service::connect()?);
-        }
-        self.service.as_ref().ok_or_else(|| "not connected".into())
+        let service = match self.service.take() {
+            Some(service) => service,
+            None => Service::connect()?,
+        };
+        Ok(self.service.insert(service))
     }
 }

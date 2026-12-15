@@ -3,7 +3,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use ember_core::gpu::{Gpu, Gpus};
+use ember_core::gpu::{Gpu, Gpus, can_limit};
 use ember_core::power::{Control, Limits};
 
 pub struct Controller {
@@ -70,7 +70,7 @@ impl Controller {
         };
         let cards = self.gpus.insert(cards);
         let gpus = cards.read();
-        if gpus.iter().all(|gpu| gpu.limits.is_none()) {
+        if !can_limit(&gpus) {
             return Err("no graphics card here allows its power limit to be changed".into());
         }
         for (index, gpu) in gpus.iter().enumerate() {

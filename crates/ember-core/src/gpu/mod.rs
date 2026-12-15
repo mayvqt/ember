@@ -53,7 +53,7 @@ impl Gpus {
     pub fn find() -> Result<Self, String> {
         Ok(Self {
             nvidia: nvidia::Cards::find()?,
-            amd: amd::find(Path::new("/sys/class/hwmon")),
+            amd: amd::find(Path::new(crate::hwmon::ROOT)),
             intel: intel::find(Path::new("/sys/class/drm")),
         })
     }
@@ -84,6 +84,11 @@ pub fn hottest(gpus: &[Gpu]) -> Option<&Gpu> {
         .max_by(|a, b| a.celsius.partial_cmp(&b.celsius).unwrap_or(std::cmp::Ordering::Equal))
 }
 
+/// Whether any card's power limit can be changed.
+pub fn can_limit(gpus: &[Gpu]) -> bool {
+    gpus.iter().any(|gpu| gpu.limits.is_some())
+}
+
 /// Reading a card that hybrid graphics has powered down would wake it.
 fn is_asleep(pci_device: &Path) -> bool {
     crate::hwmon::text(&pci_device.join("power/runtime_status")).as_deref() == Some("suspended")
@@ -96,4 +101,11 @@ const LOWEST: f32 = 0.40;
 fn limits(min: f32, max: f32, default: f32) -> Option<Limits> {
     let min = min.max(default * LOWEST);
     (max > min && default > 0.0).then_some(Limits { min, max, default })
+}
+
+/// Writes a limit to a sysfs file that takes microwatts.
+fn write_limit(file: &Path, card: &str, watts: f32) -> Result<(), String> {
+    let microwatts = (f64::from(watts) * 1e6).round() as u64;
+    std::fs::write(file, microwatts.to_string())
+        .map_err(|e| format!("{card} refused a {watts:.0} W power limit: {e}"))
 }

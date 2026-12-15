@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{Fan, Gpu, is_asleep, limits, pci_names};
+use super::{Fan, Gpu, is_asleep, limits, pci_names, write_limit};
 use crate::hwmon::{chips, inputs, number, text};
 use crate::power::Limits;
 
@@ -50,9 +50,7 @@ impl Card {
     }
 
     pub fn set_limit(&self, watts: f32) -> Result<(), String> {
-        let microwatts = (f64::from(watts) * 1e6).round() as u64;
-        std::fs::write(self.hwmon.join("power1_cap"), microwatts.to_string())
-            .map_err(|e| format!("{} refused a {watts:.0} W power limit: {e}", self.name))
+        write_limit(&self.hwmon.join("power1_cap"), &self.name, watts)
     }
 }
 

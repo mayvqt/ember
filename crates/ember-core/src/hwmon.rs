@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ROOT: &str = "/sys/class/hwmon";
+pub(crate) const ROOT: &str = "/sys/class/hwmon";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reading {

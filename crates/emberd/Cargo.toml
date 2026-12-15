@@ -9,6 +9,5 @@ repository.workspace = true
 
 [dependencies]
 ember-core.workspace = true
-serde.workspace = true
 toml.workspace = true
 zbus.workspace = true

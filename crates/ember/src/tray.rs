@@ -3,7 +3,7 @@
 use std::sync::mpsc::Sender;
 
 use ember_core::config::{Config, Show};
-use ember_core::gpu::Gpu;
+use ember_core::gpu::{Gpu, hottest};
 use ember_core::palette::{CPU, GPU, HOT};
 use ember_core::power::Control;
 use ksni::menu::{CheckmarkItem, MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
@@ -105,7 +105,7 @@ impl Tray for TrayIcon {
 
     fn tool_tip(&self) -> ToolTip {
         let degrees = |c: Option<f32>| c.map_or("–".into(), |c| format!("{c:.0} °C"));
-        let gpu = ember_core::gpu::hottest(&self.latest.gpus);
+        let gpu = hottest(&self.latest.gpus);
         ToolTip {
             title: format!("CPU {}   GPU {}", degrees(self.latest.cpu), degrees(self.latest.gpu())),
             description: gpu.map(gpu_details).unwrap_or_default(),

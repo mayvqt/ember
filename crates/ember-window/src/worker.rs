@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use ember_core::gpu::{Gpu, Gpus, hottest};
+use ember_core::gpu::{Gpu, Gpus, can_limit, hottest};
 use ember_core::hwmon::{Reading, Sensors, cpu_name};
 use ember_core::power::Control;
 use ember_core::service::Service;
@@ -80,7 +80,7 @@ fn work(inbox: &Receiver<Control>, outbox: &Sender<Result<Snapshot, String>>, ct
             drives_read = Some(Instant::now());
             snapshot.drives = sensors.drives();
         }
-        if snapshot.gpus.iter().any(|gpu| gpu.limits.is_some()) {
+        if can_limit(&snapshot.gpus) {
             let service = service.get_or_insert_with(Service::connect);
             snapshot.control =
                 Some(service.as_ref().map_err(Clone::clone).and_then(Service::control));

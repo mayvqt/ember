@@ -3,8 +3,9 @@
 use std::collections::HashMap;
 use std::sync::{MutexGuard, PoisonError};
 
+use ember_core::fan::Point;
 use ember_core::power::Control;
-use ember_core::service::{NAME, PATH};
+use ember_core::service::{NAME, PATH, fans};
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::Value;
@@ -13,7 +14,8 @@ use zbus::{Connection, fdo};
 use crate::Shared;
 use crate::controller::Controller;
 
-const ACTION: &str = "io.github.mayvqt.ember.set-power-limit";
+const SET_POWER: &str = "io.github.mayvqt.ember.set-power-limit";
+const SET_FANS: &str = "io.github.mayvqt.ember.set-fans";
 const ALLOW_PASSWORD_PROMPT: u32 = 1;
 
 #[zbus::proxy(
@@ -57,7 +59,7 @@ impl Service {
         #[zbus(connection)] bus: &Connection,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
-        authorize(bus, &header).await?;
+        authorize(bus, &header, SET_POWER).await?;
         self.controller().set(Control { low, high, auto, target }).map_err(fdo::Error::Failed)?;
         self.0.1.notify_one();
         self.low_changed(&emitter).await?;
@@ -68,22 +70,55 @@ impl Service {
 
     #[zbus(property)]
     fn low(&self) -> u8 {
-        self.controller().control().low
+        self.controller().state().control.low
     }
 
     #[zbus(property)]
     fn high(&self) -> u8 {
-        self.controller().control().high
+        self.controller().state().control.high
     }
 
     #[zbus(property)]
     fn auto(&self) -> bool {
-        self.controller().control().auto
+        self.controller().state().control.auto
     }
 
     #[zbus(property)]
     fn target(&self) -> u8 {
-        self.controller().control().target
+        self.controller().state().control.target
+    }
+
+    async fn set_fans(
+        &self,
+        mode: u8,
+        fixed: u8,
+        curve: Vec<Point>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        authorize(bus, &header, SET_FANS).await?;
+        let wanted = fans(mode, fixed, &curve).map_err(fdo::Error::InvalidArgs)?;
+        self.controller().set_fans(wanted).map_err(fdo::Error::Failed)?;
+        self.0.1.notify_one();
+        self.fan_mode_changed(&emitter).await?;
+        self.fan_fixed_changed(&emitter).await?;
+        Ok(self.fan_curve_changed(&emitter).await?)
+    }
+
+    #[zbus(property)]
+    fn fan_mode(&self) -> u8 {
+        self.controller().state().fans.mode as u8
+    }
+
+    #[zbus(property)]
+    fn fan_fixed(&self) -> u8 {
+        self.controller().state().fans.fixed
+    }
+
+    #[zbus(property)]
+    fn fan_curve(&self) -> Vec<Point> {
+        self.controller().state().fans.curve.to_vec()
     }
 }
 
@@ -94,18 +129,20 @@ impl Service {
 }
 
 /// Asks polkit about the caller's bus name, which cannot be reused or faked.
-async fn authorize(bus: &Connection, header: &Header<'_>) -> fdo::Result<()> {
+async fn authorize(bus: &Connection, header: &Header<'_>, action: &str) -> fdo::Result<()> {
     let sender = header
         .sender()
         .ok_or_else(|| fdo::Error::AccessDenied("the caller has no bus name".into()))?;
     let subject = ("system-bus-name", HashMap::from([("name", Value::from(sender.as_str()))]));
     let (allowed, _, _) = AuthorityProxy::new(bus)
         .await?
-        .check_authorization(&subject, ACTION, &HashMap::new(), ALLOW_PASSWORD_PROMPT, "")
+        .check_authorization(&subject, action, &HashMap::new(), ALLOW_PASSWORD_PROMPT, "")
         .await?;
     if allowed {
         Ok(())
     } else {
-        Err(fdo::Error::AccessDenied("you are not allowed to change the GPU power limit".into()))
+        Err(fdo::Error::AccessDenied(
+            "you are not allowed to change the GPU's power or fans".into(),
+        ))
     }
 }

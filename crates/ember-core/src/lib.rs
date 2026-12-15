@@ -2,6 +2,7 @@
 //! the root service.
 
 pub mod config;
+pub mod fan;
 pub mod gpu;
 pub mod hwmon;
 pub mod palette;

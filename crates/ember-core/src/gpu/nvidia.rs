@@ -6,6 +6,7 @@ use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
 use nvml_wrapper::error::NvmlError;
 
 use super::{Fan, Gpu, is_asleep, limits};
+use crate::fan::{Order, Support};
 use crate::power::Limits;
 
 struct Card {
@@ -13,6 +14,8 @@ struct Card {
     name: String,
     pci_device: PathBuf,
     limits: Option<Limits>,
+    /// How many fans can be set, and the slowest and fastest they accept.
+    fans: Option<(u32, u32, u32)>,
 }
 
 #[derive(Default)]
@@ -60,6 +63,24 @@ impl Cards {
             .set_power_management_limit((watts * 1000.0).round() as u32)
             .map_err(|e| format!("{} refused a {watts:.0} W power limit: {e}", card.name))
     }
+
+    pub fn set_fans(&self, index: usize, order: Order) -> Result<(), String> {
+        let nvml = self.library.as_ref().ok_or("NVIDIA's driver is not loaded")?;
+        let card = &self.cards[index];
+        let (count, slowest, fastest) = card.fans.ok_or("this card's fans cannot be set")?;
+        let mut device = nvml.device_by_index(card.index).map_err(explain)?;
+        for fan in 0..count {
+            match order {
+                Order::Auto => device.set_default_fan_speed(fan),
+                Order::Speed(percent) => {
+                    device.set_fan_speed(fan, u32::from(percent).clamp(slowest, fastest))
+                }
+                Order::Curve(_) => Err(NvmlError::NotSupported),
+            }
+            .map_err(|e| format!("{} refused the fan setting: {e}", card.name))?;
+        }
+        Ok(())
+    }
 }
 
 impl Card {
@@ -73,16 +94,24 @@ impl Card {
         let limits = range.ok().zip(default.ok()).and_then(|(range, default)| {
             limits(watts(range.min_limit), watts(range.max_limit), watts(default))
         });
+        let fans = device.num_fans().ok().filter(|count| *count > 0);
+        let fans = fans.zip(device.min_max_fan_speed().ok()).map(|(n, (min, max))| (n, min, max));
         Ok(Self {
             index,
             name: device.name()?,
             pci_device: PathBuf::from("/sys/bus/pci/devices").join(bus_id),
             limits,
+            fans,
         })
     }
 
     fn read(&self, nvml: &Nvml) -> Gpu {
-        let mut gpu = Gpu { name: self.name.clone(), limits: self.limits, ..Gpu::default() };
+        let mut gpu = Gpu {
+            name: self.name.clone(),
+            limits: self.limits,
+            fans: self.fans.map(|_| Support::Speed),
+            ..Gpu::default()
+        };
         if is_asleep(&self.pci_device) {
             gpu.asleep = true;
             return gpu;

@@ -6,10 +6,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use ember_core::gpu::{Gpu, Gpus, can_limit, hottest};
+use ember_core::gpu::{Gpu, Gpus, can_cool, can_limit, hottest};
 use ember_core::hwmon::{Reading, Sensors, cpu_name};
-use ember_core::power::Control;
-use ember_core::service::Service;
+use ember_core::service::{Service, State};
 
 const INTERVAL: Duration = Duration::from_secs(1);
 const DRIVES_INTERVAL: Duration = Duration::from_secs(10);
@@ -22,8 +21,9 @@ pub struct Snapshot {
     pub gpus: Vec<Gpu>,
     pub drives: Vec<Reading>,
     pub board: Vec<Reading>,
-    /// Why power control is unavailable, or its state.
-    pub control: Option<Result<Control, String>>,
+    /// What emberd was asked to do, or why it cannot be reached. None when
+    /// no card here can be controlled.
+    pub state: Option<Result<State, String>>,
 }
 
 impl Snapshot {
@@ -37,7 +37,7 @@ impl Snapshot {
 }
 
 pub struct Worker {
-    commands: Sender<Control>,
+    commands: Sender<State>,
     updates: Receiver<Result<Snapshot, String>>,
 }
 
@@ -53,13 +53,13 @@ impl Worker {
         self.updates.try_recv().ok()
     }
 
-    pub fn send(&self, control: Control) {
+    pub fn send(&self, wanted: State) {
         // The worker only stops when the window closes.
-        let _ = self.commands.send(control);
+        let _ = self.commands.send(wanted);
     }
 }
 
-fn work(inbox: &Receiver<Control>, outbox: &Sender<Result<Snapshot, String>>, ctx: &egui::Context) {
+fn work(inbox: &Receiver<State>, outbox: &Sender<Result<Snapshot, String>>, ctx: &egui::Context) {
     let sensors = Sensors::find();
     let gpus = Gpus::find().unwrap_or_else(|e| {
         let _ = outbox.send(Err(e));
@@ -80,10 +80,9 @@ fn work(inbox: &Receiver<Control>, outbox: &Sender<Result<Snapshot, String>>, ct
             drives_read = Some(Instant::now());
             snapshot.drives = sensors.drives();
         }
-        if can_limit(&snapshot.gpus) {
+        if can_limit(&snapshot.gpus) || can_cool(&snapshot.gpus) {
             let service = service.get_or_insert_with(Service::connect);
-            snapshot.control =
-                Some(service.as_ref().map_err(Clone::clone).and_then(Service::control));
+            snapshot.state = Some(service.as_ref().map_err(Clone::clone).and_then(Service::state));
         }
         if outbox.send(Ok(snapshot.clone())).is_err() {
             return;
@@ -91,7 +90,7 @@ fn work(inbox: &Receiver<Control>, outbox: &Sender<Result<Snapshot, String>>, ct
         ctx.request_repaint();
 
         let mut wanted = match inbox.recv_timeout(INTERVAL) {
-            Ok(control) => Some(control),
+            Ok(state) => Some(state),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
@@ -99,10 +98,20 @@ fn work(inbox: &Receiver<Control>, outbox: &Sender<Result<Snapshot, String>>, ct
         while let Ok(newer) = inbox.try_recv() {
             wanted = Some(newer);
         }
-        if let (Some(control), Some(Ok(service))) = (wanted, &service)
-            && let Err(e) = service.set(control)
-        {
-            let _ = outbox.send(Err(e));
+        if let (Some(wanted), Some(Ok(service))) = (wanted, &service) {
+            // Each half has its own permission, so only what changed is sent.
+            let now = snapshot.state.as_ref().and_then(|state| state.as_ref().ok());
+            let power = match now.is_none_or(|now| now.control != wanted.control) {
+                true => service.set(wanted.control),
+                false => Ok(()),
+            };
+            let fans = match now.is_none_or(|now| now.fans != wanted.fans) {
+                true => service.set_fans(wanted.fans),
+                false => Ok(()),
+            };
+            if let Err(e) = power.and(fans) {
+                let _ = outbox.send(Err(e));
+            }
         }
     }
 }

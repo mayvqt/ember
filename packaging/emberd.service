@@ -1,5 +1,5 @@
 [Unit]
-Description=GPU power limits for Ember
+Description=GPU power limits and fans for Ember
 
 [Service]
 Type=dbus

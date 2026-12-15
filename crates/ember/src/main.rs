@@ -1,4 +1,5 @@
-//! Ember in the system tray: temperatures, heat alerts and GPU power presets.
+//! Ember in the system tray: temperatures, heat alerts, GPU power presets and
+//! fan modes.
 
 mod alerts;
 mod icon;
@@ -139,6 +140,7 @@ impl App {
             Action::Show(icon) => self.save(Config { icon, ..self.config.clone() }),
             Action::Alerts(alerts) => self.save(Config { alerts, ..self.config.clone() }),
             Action::Control(control) => self.monitor.set_control(control),
+            Action::Fans(fans) => self.monitor.set_fans(fans),
             Action::Quit => Ok(()),
         }
     }

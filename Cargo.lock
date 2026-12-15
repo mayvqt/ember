@@ -760,6 +760,7 @@ name = "emberd"
 version = "0.1.0"
 dependencies = [
  "ember-core",
+ "serde",
  "toml",
  "zbus",
 ]

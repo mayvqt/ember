@@ -2,12 +2,14 @@
 //! through sysfs.
 
 mod amd;
+mod amd_fans;
 mod intel;
 mod nvidia;
 mod pci_names;
 
 use std::path::Path;
 
+use crate::fan::{Order, Support};
 use crate::power::Limits;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +42,8 @@ pub struct Gpu {
     pub limit: Option<f32>,
     /// None when the card's power limit cannot be changed.
     pub limits: Option<Limits>,
+    /// None when the card's fans cannot be set.
+    pub fans: Option<Support>,
 }
 
 #[derive(Default)]
@@ -67,14 +71,38 @@ impl Gpus {
 
     /// Sets the limit of the card at `index` in what `read` returns. Needs root.
     pub fn set_limit(&self, index: usize, watts: f32) -> Result<(), String> {
-        let Some(index) = index.checked_sub(self.nvidia.len()) else {
-            return self.nvidia.set_limit(index, watts);
-        };
-        match index.checked_sub(self.amd.len()) {
-            None => self.amd[index].set_limit(watts),
-            Some(index) => self.intel[index].set_limit(watts),
+        match self.card(index) {
+            Card::Nvidia(index) => self.nvidia.set_limit(index, watts),
+            Card::Amd(card) => card.set_limit(watts),
+            Card::Intel(card) => card.set_limit(watts),
         }
     }
+
+    /// Tells the fans of the card at `index` what to do. Needs root.
+    pub fn set_fans(&self, index: usize, order: Order) -> Result<(), String> {
+        match self.card(index) {
+            Card::Nvidia(index) => self.nvidia.set_fans(index, order),
+            Card::Amd(card) => card.set_fans(order),
+            Card::Intel(_) => Err("Intel cards run their own fans".into()),
+        }
+    }
+
+    fn card(&self, index: usize) -> Card<'_> {
+        let Some(index) = index.checked_sub(self.nvidia.len()) else {
+            return Card::Nvidia(index);
+        };
+        match index.checked_sub(self.amd.len()) {
+            None => Card::Amd(&self.amd[index]),
+            Some(index) => Card::Intel(&self.intel[index]),
+        }
+    }
+}
+
+/// A card by its place in what `read` returns.
+enum Card<'a> {
+    Nvidia(usize),
+    Amd(&'a amd::Card),
+    Intel(&'a intel::Card),
 }
 
 /// The hottest card that reports a temperature, which is the one working.
@@ -87,6 +115,11 @@ pub fn hottest(gpus: &[Gpu]) -> Option<&Gpu> {
 /// Whether any card's power limit can be changed.
 pub fn can_limit(gpus: &[Gpu]) -> bool {
     gpus.iter().any(|gpu| gpu.limits.is_some())
+}
+
+/// Whether any card's fans can be set.
+pub fn can_cool(gpus: &[Gpu]) -> bool {
+    gpus.iter().any(|gpu| gpu.fans.is_some())
 }
 
 /// Reading a card that hybrid graphics has powered down would wake it.

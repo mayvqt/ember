@@ -2,13 +2,14 @@
 
 Lightweight temperature monitor for Linux. Your CPU or GPU temperature sits in
 the system tray, a click opens a window with everything else, and you can cap
-your GPU's power to run cooler and quieter. Made for KDE Plasma and MangoWM on
+your GPU's power and set its fans to run cooler and quieter. Made for KDE Plasma and MangoWM on
 Arch; any bar with a StatusNotifierItem tray should work.
 
 - AMD and Intel CPUs; NVIDIA, AMD and Intel GPUs; drives and motherboard
 - GPU power draw, clock and fan speed
 - Notifications when something stays hot
 - A power limit slider, and a max temp that scales power to stay below it
+- GPU fans at a fixed speed or along a curve you draw
 
 ## Install
 
@@ -25,7 +26,7 @@ If your compositor does not start systemd's `graphical-session.target`, start
 `ember` from its autostart instead, such as `exec_once = ember` in MangoWM.
 
 `sudo pacman -Rns ember-monitor-git` removes it. Stop `emberd.service` first if
-you lowered the power, so your card gets its default limit back.
+you changed the power or the fans, so your card gets its own settings back.
 
 ## GPU power
 
@@ -47,16 +48,37 @@ power to use, and the least to go down to.
 - A GPU that hybrid graphics has powered down is shown as asleep and left
   alone, because reading it would wake it.
 
-Setting a limit needs root, so a small system service, `emberd`, does that part.
-It starts when Ember first asks for it and accepts changes only from whoever is
-logged in at the PC; anyone else needs an administrator's password. Until you
-change the power or turn on max temp, it leaves the card alone.
+## GPU fans
+
+Auto leaves the fans to the card. Fixed holds one speed. Curve sets the speed by
+temperature through five points you drag.
+
+- NVIDIA cards and Radeons up to the RX 6000 series take one speed at a time, so
+  `emberd` follows the curve for them every three seconds. From 90 °C it runs
+  them at full speed whatever you chose. Stopping the service hands the fans
+  back to the card, but a service that hangs leaves them at their last speed.
+- NVIDIA cards have a slowest speed, often 30%. Anything lower becomes that, so
+  a curve cannot stop their fans.
+- RX 7000 and newer Radeons take only a curve, which the card follows itself, by
+  its hotspot temperature rather than the cooler one Ember shows. They need
+  `amdgpu.ppfeaturemask=0xffffffff` on the kernel command line; without it Ember
+  shows their fan speed only.
+- Intel cards and most laptops run their own fans.
+- Radeon fans, like their power limits, have not been tried on real cards yet.
+
+## The system service
+
+Changing power or fans needs root, so a small system service, `emberd`, does
+that part. It starts when Ember first asks for it and accepts changes only from
+whoever is logged in at the PC; anyone else needs an administrator's password.
+Until you change something, it leaves the card alone.
 
 ## Development
 
 `scripts/check` runs everything CI does. `cargo run -p ember -- status` prints
-the readings once, which is also useful in a bug report. The power controls need
-the installed package, since D-Bus and polkit only trust files in `/usr`.
+the readings once, which is also useful in a bug report. The power and fan
+controls need the installed package, since D-Bus and polkit only trust files in
+`/usr`.
 
 ## Licence
 

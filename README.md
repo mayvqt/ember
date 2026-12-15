@@ -57,8 +57,9 @@ temperature through five points you drag.
   `emberd` follows the curve for them every three seconds. From 90 °C it runs
   them at full speed whatever you chose. Stopping the service hands the fans
   back to the card, but a service that hangs leaves them at their last speed.
-- NVIDIA cards have a slowest speed, often 30%. Anything lower becomes that, so
-  a curve cannot stop their fans.
+- NVIDIA cards have a slowest speed, often 30%, and anything lower becomes
+  that. On some cards it stops the fans, and speeds just above it make them
+  start and stop; raise the low end of the curve if you hear that.
 - RX 7000 and newer Radeons take only a curve, which the card follows itself, by
   its hotspot temperature rather than the cooler one Ember shows. They need
   `amdgpu.ppfeaturemask=0xffffffff` on the kernel command line; without it Ember

@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 /// Max temps that can be chosen, in °C.
-pub const TARGETS: RangeInclusive<u8> = 60..=90;
+pub const TARGETS: RangeInclusive<u8> = 30..=100;
 
 /// How far below the max temp the GPU must cool before its limit rises again.
 /// Without the gap the limit would flap around the target.

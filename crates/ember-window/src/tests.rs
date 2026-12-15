@@ -1,6 +1,7 @@
 //! Draws the pages without a window and checks what came out.
 
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, Rect, Shape, pos2, vec2};
+use ember_core::fan::{Fans, Mode, Support};
 use ember_core::gpu::{Fan, Gpu};
 use ember_core::hwmon::Reading;
 use ember_core::power::{Control, Limits};
@@ -8,6 +9,10 @@ use ember_core::power::{Control, Limits};
 use super::*;
 
 const CONTROL: Control = Control { low: 60, high: 100, auto: true, target: 80 };
+
+fn state(control: Control, fans: Fans) -> Option<State> {
+    Some(State { control, fans })
+}
 
 struct Page {
     ctx: egui::Context,
@@ -22,6 +27,12 @@ struct Text {
 }
 
 impl Page {
+    fn on(tab: Tab) -> Self {
+        let mut page = Self::new(440.0);
+        page.view.tab = tab;
+        page
+    }
+
     fn new(width: f32) -> Self {
         let readings = |label: &str, count: usize| {
             (0..count).map(|i| Reading { label: format!("{label} {i}"), celsius: 45.0 }).collect()
@@ -34,9 +45,9 @@ impl Page {
             fan: Some(Fan::Rpm(3000)),
             limit: Some(200.0),
             limits: Some(Limits { min: 100.0, max: 216.0, default: 200.0 }),
+            fans: Some(Support::Speed),
             ..Gpu::default()
         };
-        let control = CONTROL;
         let snapshot = Snapshot {
             cpu_name: "AMD Ryzen Threadripper PRO 7995WX".into(),
             cpu: Some(100.0),
@@ -44,7 +55,7 @@ impl Page {
             gpus: vec![gpu],
             drives: readings("An NVMe drive with a very long model name indeed", 2),
             board: readings("Gigabyte", 6),
-            control: Some(Ok(control)),
+            state: Some(Ok(State { control: CONTROL, fans: Fans::default() })),
         };
         let mut view = View { snapshot, ..View::default() };
         for i in 0..200 {
@@ -55,7 +66,7 @@ impl Page {
         Self { ctx, view, size: vec2(width, 2000.0) }
     }
 
-    fn draw(&mut self, events: Vec<Event>) -> (Vec<Text>, Option<Control>) {
+    fn draw(&mut self, events: Vec<Event>) -> (Vec<Text>, Option<State>) {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
@@ -73,7 +84,7 @@ impl Page {
     }
 
     /// Clicks the text exactly as a user would see it.
-    fn click(&mut self, label: &str) -> Option<Control> {
+    fn click(&mut self, label: &str) -> Option<State> {
         let at = self.find(label).center();
         self.drag(at, at)
     }
@@ -85,7 +96,7 @@ impl Page {
         found.unwrap_or_else(|| panic!("{label} is not on the page")).rect
     }
 
-    fn drag(&mut self, from: Pos2, to: Pos2) -> Option<Control> {
+    fn drag(&mut self, from: Pos2, to: Pos2) -> Option<State> {
         let button = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -138,10 +149,15 @@ fn assert_tidy(page: &mut Page) {
 #[test]
 fn pages_fit_at_every_width() {
     for width in [360.0, 440.0, 1400.0] {
-        let mut page = Page::new(width);
-        assert_tidy(&mut page);
-        page.view.in_settings = true;
-        assert_tidy(&mut page);
+        for mode in Mode::ALL {
+            let mut page = Page::new(width);
+            let fans = Fans { mode, ..Fans::default() };
+            page.view.snapshot.state = state(Control { target: 95, ..CONTROL }, fans).map(Ok);
+            for tab in Tab::ALL {
+                page.view.tab = tab;
+                assert_tidy(&mut page);
+            }
+        }
     }
 }
 
@@ -151,36 +167,75 @@ fn draws_before_the_first_reading() {
     page.view.snapshot = Snapshot::default();
     page.view.history = History::default();
     page.view.error = Some("something went wrong".into());
-    assert_tidy(&mut page);
+    for tab in Tab::ALL {
+        page.view.tab = tab;
+        assert_tidy(&mut page);
+    }
+    assert_eq!(page.view.tab, Tab::Settings, "only the GPU tab needs a card");
 }
 
 #[test]
 fn power_controls_ask_the_service() {
-    assert_eq!(Page::new(440.0).click("Quiet"), Some(Control { high: 85, ..CONTROL }));
-    assert_eq!(Page::new(440.0).click("Max temp"), Some(Control { auto: false, ..CONTROL }));
-    assert_eq!(Page::new(440.0).click("Full"), None, "it is already chosen");
+    let fans = Fans::default();
+    let click = |label| Page::on(Tab::Gpu).click(label);
+    assert_eq!(click("Quiet"), state(Control { high: 85, ..CONTROL }, fans));
+    assert_eq!(click("Max temp"), state(Control { auto: false, ..CONTROL }, fans));
+    assert_eq!(click("Full"), None, "it is already chosen");
 }
 
 #[test]
 fn each_end_of_the_power_range_drags() {
-    let mut page = Page::new(440.0);
+    let mut page = Page::on(Tab::Gpu);
     let title = page.find("Power range");
     let y = title.bottom() + 10.0 + 11.0;
     let (left, right) = (title.left(), 440.0 - title.left());
     // The card takes 50% to 108%; 60% and 100% are chosen.
     let x = |percent: f32| left + 8.0 + (percent - 50.0) / 58.0 * (right - left - 16.0);
-    let asked = page.drag(pos2(x(60.0), y), pos2(left, y));
-    assert_eq!(asked, Some(Control { low: 50, ..CONTROL }));
-    let asked = page.drag(pos2(x(100.0), y), pos2(right, y));
-    assert_eq!(asked, Some(Control { low: 50, high: 108, ..CONTROL }));
-    let asked = page.drag(pos2(x(50.0), y), pos2(right, y));
-    assert_eq!(asked, Some(Control { low: 108, high: 108, ..CONTROL }), "they cannot cross");
+    let power = |low, high| state(Control { low, high, ..CONTROL }, Fans::default());
+    assert_eq!(page.drag(pos2(x(60.0), y), pos2(left, y)), power(50, 100));
+    assert_eq!(page.drag(pos2(x(100.0), y), pos2(right, y)), power(50, 108));
+    assert_eq!(page.drag(pos2(x(50.0), y), pos2(right, y)), power(108, 108), "they cannot cross");
+}
+
+#[test]
+fn warns_about_a_very_hot_max_temp() {
+    let mut page = Page::on(Tab::Gpu);
+    page.find("Stay below");
+    assert!(page.draw(vec![]).0.iter().all(|t| t.text != "Very hot for a graphics card"));
+    page.view.snapshot.state = state(Control { target: 95, ..CONTROL }, Fans::default()).map(Ok);
+    page.find("Very hot for a graphics card");
+}
+
+#[test]
+fn fan_controls_ask_the_service() {
+    let fixed = Fans { mode: Mode::Fixed, ..Fans::default() };
+    let mut page = Page::on(Tab::Gpu);
+    assert_eq!(page.click("Fixed"), state(CONTROL, fixed));
+    assert_eq!(page.click("Auto"), state(CONTROL, Fans::default()));
+    assert_eq!(page.click("Auto"), None, "it is already chosen");
+}
+
+#[test]
+fn curve_points_drag_between_their_neighbours() {
+    let fans = Fans { mode: Mode::Curve, ..Fans::default() };
+    let mut page = Page::on(Tab::Gpu);
+    page.view.snapshot.state = state(CONTROL, fans).map(Ok);
+    let title = page.find("Speed by temperature");
+    // The plot spans 30 to 100 °C; the middle point is at 70 °C and 60%.
+    let (left, right) = (title.left() + 7.0, 440.0 - title.left() - 34.0);
+    let x = left + (70.0 - 30.0) / 70.0 * (right - left);
+    let top = title.bottom() + 10.0 + 7.0;
+    let y = top + 0.4 * (170.0 - 27.0);
+    let asked = page.drag(pos2(x, y), pos2(x, top - 40.0));
+    assert_eq!(asked.map(|s| s.fans.curve[2]), Some((70, 80)), "no faster than the next point");
+    let asked = page.drag(pos2(x, top + 0.2 * 143.0), pos2(left - 40.0, y));
+    assert_eq!(asked.map(|s| s.fans.curve[2].0), Some(56), "a degree past the one before");
 }
 
 #[test]
 fn explains_missing_power_control() {
-    let mut page = Page::new(440.0);
-    page.view.snapshot.control = Some(Err("not installed".into()));
+    let mut page = Page::on(Tab::Gpu);
+    page.view.snapshot.state = Some(Err("not installed".into()));
     page.draw(vec![]);
     let (texts, _) = page.draw(vec![]);
     assert!(texts.iter().any(|t| t.text == "not installed"));

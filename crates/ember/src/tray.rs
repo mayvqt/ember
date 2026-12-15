@@ -3,7 +3,8 @@
 use std::sync::mpsc::Sender;
 
 use ember_core::config::{Config, Show};
-use ember_core::gpu::Gpu;
+use ember_core::fan::{Fans, Mode};
+use ember_core::gpu::{Gpu, hottest};
 use ember_core::palette::{CPU, GPU, HOT};
 use ember_core::power::Control;
 use ksni::menu::{CheckmarkItem, MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
@@ -21,6 +22,7 @@ pub enum Action {
     Show(Show),
     Alerts(bool),
     Control(Control),
+    Fans(Fans),
     Quit,
 }
 
@@ -53,12 +55,12 @@ impl TrayIcon {
         let _ = self.actions.send(action);
     }
 
-    fn gpu_menu(&self) -> Option<MenuItem<Self>> {
+    fn power_menu(&self) -> Option<MenuItem<Self>> {
         if !self.latest.can_limit_gpu() {
             return None;
         }
         // Without the service, trying a choice explains what is missing.
-        let control = self.latest.control.unwrap_or_default();
+        let control = self.latest.state.unwrap_or_default().control;
         let presets = radio(
             Control::PRESETS.map(|(title, high)| (title.to_string(), high)),
             Some(control.high),
@@ -84,6 +86,21 @@ impl TrayIcon {
         ];
         Some(SubMenu { label: "GPU power".into(), submenu, ..Default::default() }.into())
     }
+
+    /// Speeds and curve points are set in the window.
+    fn fan_menu(&self) -> Option<MenuItem<Self>> {
+        if !self.latest.can_set_fans() {
+            return None;
+        }
+        let fans = self.latest.state.unwrap_or_default().fans;
+        let modes =
+            radio(Mode::ALL.map(|m| (m.title().to_string(), m)), Some(fans.mode), move |mode| {
+                Action::Fans(Fans { mode, ..fans })
+            });
+        Some(
+            SubMenu { label: "GPU fans".into(), submenu: vec![modes], ..Default::default() }.into(),
+        )
+    }
 }
 
 impl Tray for TrayIcon {
@@ -105,7 +122,7 @@ impl Tray for TrayIcon {
 
     fn tool_tip(&self) -> ToolTip {
         let degrees = |c: Option<f32>| c.map_or("–".into(), |c| format!("{c:.0} °C"));
-        let gpu = ember_core::gpu::hottest(&self.latest.gpus);
+        let gpu = hottest(&self.latest.gpus);
         ToolTip {
             title: format!("CPU {}   GPU {}", degrees(self.latest.cpu), degrees(self.latest.gpu())),
             description: gpu.map(gpu_details).unwrap_or_default(),
@@ -125,7 +142,8 @@ impl Tray for TrayIcon {
         );
         let alerts = self.config.alerts;
         let mut menu = vec![button("Open Ember", Action::OpenWindow), MenuItem::Separator];
-        menu.extend(self.gpu_menu());
+        menu.extend(self.power_menu());
+        menu.extend(self.fan_menu());
         menu.extend([
             SubMenu { label: "Icon shows".into(), submenu: vec![shown], ..Default::default() }
                 .into(),

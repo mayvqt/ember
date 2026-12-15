@@ -4,4 +4,3 @@
 /packaging/src/
 /packaging/ember/
 *.pkg.tar.*
-.claude/settings*.json

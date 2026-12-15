@@ -5,8 +5,8 @@ use std::f32::consts::PI;
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, Key, Margin, Rect, Response, RichText, Sense, Shape,
-    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align2, Color32, CornerRadius, Key, Margin, Painter, Pos2, Rect, Response, RichText,
+    Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use ember_core::hwmon::Reading;
 
@@ -133,18 +133,7 @@ pub fn chart(ui: &mut Ui, lines: [(&VecDeque<Option<f32>>, Color32); 2]) {
             let run: Vec<_> =
                 run.iter().filter_map(|(i, v)| v.map(|v| pos2(x(*i), height(v)))).collect();
             if run.len() > 1 {
-                let mut fill = egui::Mesh::default();
-                for (i, point) in run.iter().enumerate() {
-                    let i = 2 * i as u32;
-                    fill.colored_vertex(*point, colour.gamma_multiply(0.14));
-                    fill.colored_vertex(pos2(point.x, plot.bottom()), Color32::TRANSPARENT);
-                    if i > 0 {
-                        fill.add_triangle(i - 2, i - 1, i);
-                        fill.add_triangle(i - 1, i, i + 1);
-                    }
-                }
-                painter.add(Shape::mesh(fill));
-                painter.line(run, Stroke::new(2.0, colour));
+                filled_line(painter, run, plot.bottom(), colour);
             }
         }
         if let Some(Some(last)) = line.back() {
@@ -152,6 +141,22 @@ pub fn chart(ui: &mut Ui, lines: [(&VecDeque<Option<f32>>, Color32); 2]) {
             painter.circle(at, 4.0, colour, Stroke::new(2.0, CARD));
         }
     }
+}
+
+/// A line with a tint fading from it down to `bottom`.
+pub fn filled_line(painter: &Painter, points: Vec<Pos2>, bottom: f32, colour: Color32) {
+    let mut fill = egui::Mesh::default();
+    for (i, point) in points.iter().enumerate() {
+        let i = 2 * i as u32;
+        fill.colored_vertex(*point, colour.gamma_multiply(0.14));
+        fill.colored_vertex(pos2(point.x, bottom), Color32::TRANSPARENT);
+        if i > 0 {
+            fill.add_triangle(i - 2, i - 1, i);
+            fill.add_triangle(i - 1, i, i + 1);
+        }
+    }
+    painter.add(Shape::mesh(fill));
+    painter.line(points, Stroke::new(2.0, colour));
 }
 
 pub fn legend(ui: &mut Ui, text: &str, colour: Color32) {
@@ -181,7 +186,7 @@ pub fn stats(ui: &mut Ui, stats: &[(&str, String)]) {
 /// One choice out of a few; returns a newly picked index.
 pub fn segmented(ui: &mut Ui, options: &[impl AsRef<str>], chosen: Option<usize>) -> Option<usize> {
     let size = vec2(ui.available_width(), 36.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (rect, whole) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect_filled(rect, 12.0, SURFACE);
     let inner = rect.shrink(4.0);
     let width = inner.width() / options.len() as f32;
@@ -193,15 +198,14 @@ pub fn segmented(ui: &mut Ui, options: &[impl AsRef<str>], chosen: Option<usize>
     };
     let enabled = ui.is_enabled();
     if let Some(chosen) = chosen {
-        let id = ui.scope_id().with(("segment", options[0].as_ref()));
-        let slid = ui.ctx().animate_value_with_time(id, chosen as f32, 0.15);
+        let slid = ui.ctx().animate_value_with_time(whole.id.with("chosen"), chosen as f32, 0.15);
         ui.painter().rect_filled(cell(slid), 9.0, if enabled { EMBER } else { CONTAINER });
     }
     let mut picked = None;
     for (i, title) in options.iter().enumerate() {
         let title = title.as_ref();
         let cell = cell(i as f32);
-        let response = ui.interact(cell, ui.scope_id().with(("segment", title)), Sense::click());
+        let response = ui.interact(cell, whole.id.with(i), Sense::click());
         response.widget_info(|| {
             let on = chosen == Some(i);
             egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, on, title)

@@ -1,4 +1,5 @@
-//! Ember in the system tray: temperatures, heat alerts and GPU power presets.
+//! Ember in the system tray: temperatures, heat alerts, GPU power presets and
+//! fan modes.
 
 mod alerts;
 mod icon;
@@ -6,7 +7,7 @@ mod monitor;
 mod notify;
 mod tray;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, SystemTime};
@@ -139,6 +140,7 @@ impl App {
             Action::Show(icon) => self.save(Config { icon, ..self.config.clone() }),
             Action::Alerts(alerts) => self.save(Config { alerts, ..self.config.clone() }),
             Action::Control(control) => self.monitor.set_control(control),
+            Action::Fans(fans) => self.monitor.set_fans(fans),
             Action::Quit => Ok(()),
         }
     }
@@ -199,7 +201,7 @@ impl App {
     }
 }
 
-fn modified(path: &std::path::Path) -> Option<SystemTime> {
+fn modified(path: &Path) -> Option<SystemTime> {
     path.metadata().and_then(|m| m.modified()).ok()
 }
 

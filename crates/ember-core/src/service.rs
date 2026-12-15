@@ -1,5 +1,7 @@
-//! The D-Bus contract with emberd, the root service that sets power limits.
+//! The D-Bus contract with emberd, the root service that sets power limits
+//! and fans.
 
+use crate::fan::{Fans, Mode, Point};
 use crate::power::Control;
 
 pub const NAME: &str = "io.github.mayvqt.Ember";
@@ -23,6 +25,23 @@ trait Service {
     fn auto(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn target(&self) -> zbus::Result<u8>;
+
+    fn set_fans(&self, mode: u8, fixed: u8, curve: &[Point]) -> zbus::Result<()>;
+
+    /// A place in `Mode::ALL`.
+    #[zbus(property)]
+    fn fan_mode(&self) -> zbus::Result<u8>;
+    #[zbus(property)]
+    fn fan_fixed(&self) -> zbus::Result<u8>;
+    #[zbus(property)]
+    fn fan_curve(&self) -> zbus::Result<Vec<Point>>;
+}
+
+/// Everything emberd was asked to do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    pub control: Control,
+    pub fans: Fans,
 }
 
 /// A connection to emberd. D-Bus starts the service on first use.
@@ -35,18 +54,35 @@ impl Service {
     }
 
     /// Cheap to call often: zbus keeps the properties cached and current.
-    pub fn control(&self) -> Result<Control, String> {
-        Ok(Control {
+    pub fn state(&self) -> Result<State, String> {
+        let control = Control {
             low: self.0.low().map_err(explain)?,
             high: self.0.high().map_err(explain)?,
             auto: self.0.auto().map_err(explain)?,
             target: self.0.target().map_err(explain)?,
-        })
+        };
+        let fans = fans(
+            self.0.fan_mode().map_err(explain)?,
+            self.0.fan_fixed().map_err(explain)?,
+            &self.0.fan_curve().map_err(explain)?,
+        )?;
+        Ok(State { control, fans })
     }
 
     pub fn set(&self, to: Control) -> Result<(), String> {
         self.0.set(to.low, to.high, to.auto, to.target).map_err(explain)
     }
+
+    pub fn set_fans(&self, to: Fans) -> Result<(), String> {
+        self.0.set_fans(to.mode as u8, to.fixed, &to.curve).map_err(explain)
+    }
+}
+
+/// Fan settings as they cross the bus, which carries no enums or fixed sizes.
+pub fn fans(mode: u8, fixed: u8, curve: &[Point]) -> Result<Fans, String> {
+    let mode = Mode::ALL.get(usize::from(mode)).ok_or("there is no such fan mode")?;
+    let curve = curve.try_into().map_err(|_| "a fan curve has five points")?;
+    Ok(Fans { mode: *mode, fixed, curve })
 }
 
 /// Joins the session bus as the only holder of `name`; None when another

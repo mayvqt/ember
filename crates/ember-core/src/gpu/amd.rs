@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use super::{Fan, Gpu, is_asleep, limits, pci_names};
+use super::amd_fans::Fans;
+use super::{Fan, Gpu, is_asleep, limits, pci_names, write_limit};
+use crate::fan::Order;
 use crate::hwmon::{chips, inputs, number, text};
 use crate::power::Limits;
 
@@ -9,6 +11,7 @@ pub struct Card {
     name: String,
     temperature: Option<PathBuf>,
     limits: Option<Limits>,
+    fans: Option<Fans>,
 }
 
 pub fn find(root: &Path) -> Vec<Card> {
@@ -29,11 +32,17 @@ impl Card {
             .zip(file("power1_cap_default"))
             .and_then(|(max, default)| limits(file("power1_cap_min").unwrap_or(0.0), max, default));
         let name = pci_names::of(&hwmon.join("device")).unwrap_or_else(|| "AMD Radeon".into());
-        Self { hwmon, name, temperature, limits }
+        let fans = Fans::find(&hwmon);
+        Self { hwmon, name, temperature, limits, fans }
     }
 
     pub fn read(&self) -> Gpu {
-        let mut gpu = Gpu { name: self.name.clone(), limits: self.limits, ..Gpu::default() };
+        let mut gpu = Gpu {
+            name: self.name.clone(),
+            limits: self.limits,
+            fans: self.fans.as_ref().map(Fans::support),
+            ..Gpu::default()
+        };
         if is_asleep(&self.hwmon.join("device")) {
             gpu.asleep = true;
             return gpu;
@@ -50,9 +59,12 @@ impl Card {
     }
 
     pub fn set_limit(&self, watts: f32) -> Result<(), String> {
-        let microwatts = (f64::from(watts) * 1e6).round() as u64;
-        std::fs::write(self.hwmon.join("power1_cap"), microwatts.to_string())
-            .map_err(|e| format!("{} refused a {watts:.0} W power limit: {e}", self.name))
+        write_limit(&self.hwmon.join("power1_cap"), &self.name, watts)
+    }
+
+    pub fn set_fans(&self, order: Order) -> Result<(), String> {
+        let fans = self.fans.as_ref().ok_or("this card's fans cannot be set")?;
+        fans.set(order).map_err(|e| format!("{} refused the fan setting: {e}", self.name))
     }
 }
 

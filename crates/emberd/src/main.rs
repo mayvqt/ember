@@ -1,5 +1,5 @@
-//! The root service that sets GPU power limits for Ember. It does nothing
-//! until asked, and leaves limits set by other tools alone until then.
+//! The root service that sets GPU power limits and fans for Ember. It does
+//! nothing until asked, and leaves what other tools set alone until then.
 
 mod bus;
 mod controller;
@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use controller::Controller;
 
-const STATE: &str = "/var/lib/ember/state.toml";
-const AUTO_INTERVAL: Duration = Duration::from_secs(3);
+const STATE: &str = "/var/lib/ember";
+const INTERVAL: Duration = Duration::from_secs(3);
 
 /// The controller, and the signal that its settings changed.
 type Shared = Arc<(Mutex<Controller>, Condvar)>;
@@ -45,7 +45,7 @@ fn run() -> Result<(), String> {
     let mut controller = controller.lock().unwrap_or_else(PoisonError::into_inner);
     let mut last_error = None;
     loop {
-        if controller.control().auto {
+        if controller.is_busy() {
             let error = controller.tick().err();
             // Once per problem, not every few seconds.
             if error != last_error
@@ -55,7 +55,7 @@ fn run() -> Result<(), String> {
             }
             last_error = error;
             controller = changed
-                .wait_timeout(controller, AUTO_INTERVAL)
+                .wait_timeout(controller, INTERVAL)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         } else {

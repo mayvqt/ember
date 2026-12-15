@@ -57,7 +57,8 @@ temperature through five points you drag.
   `emberd` follows the curve for them every three seconds, slowing the fans
   only once the card is 5 °C cooler so that they do not hunt. From the hottest
   the card says it should run, or 90 °C if it does not say, it runs them at
-  full speed whatever you chose. Stopping the service hands the fans
+  full speed whatever you chose; a Radeon's hotspot reaching its own limit does
+  the same. Stopping the service hands the fans
   back to the card, and systemd restarts a service that hangs within 15 seconds.
 - NVIDIA cards have a slowest speed, often 30%, and anything lower becomes
   that. On some cards it stops the fans, and speeds just above it make them

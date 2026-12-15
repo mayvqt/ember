@@ -41,6 +41,8 @@ pub struct Gpu {
     pub hotspot: Option<f32>,
     /// The hottest the card is meant to run, by its own account.
     pub max_celsius: Option<f32>,
+    /// The same for its hotspot, which has a limit of its own.
+    pub max_hotspot: Option<f32>,
     pub watts: Option<f32>,
     pub megahertz: Option<u32>,
     pub fan: Option<Fan>,
@@ -57,6 +59,14 @@ impl Gpu {
     /// gives none. Kept within reason, as sensors do report nonsense.
     pub fn very_hot(&self) -> f32 {
         self.max_celsius.map_or(90.0, |max| max.clamp(70.0, 95.0))
+    }
+
+    /// How far past very hot the card is, in °C, on whichever sensor is worse:
+    /// a hotspot can be at its limit while the card as a whole reads cool.
+    pub fn over_very_hot(&self) -> Option<f32> {
+        let whole = self.celsius.map(|celsius| celsius - self.very_hot());
+        let hotspot = self.hotspot.zip(self.max_hotspot).map(|(now, max)| now - max);
+        whole.zip(hotspot).map(|(whole, hotspot)| whole.max(hotspot)).or(whole).or(hotspot)
     }
 }
 
